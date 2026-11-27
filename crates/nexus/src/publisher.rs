@@ -15,7 +15,7 @@ use std::pin::Pin;
 
 use futures_util::stream::{self, StreamExt};
 use kameo::actor::WeakActorRef;
-use signal::{Following, Frame};
+use signal::Frame;
 use tokio::sync::watch;
 
 use crate::{
