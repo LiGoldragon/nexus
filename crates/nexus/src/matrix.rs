@@ -128,7 +128,9 @@ mod tests {
     use std::sync::{
         Arc, Barrier,
         atomic::{AtomicU32, Ordering},
+        mpsc,
     };
+    use std::time::Duration;
 
     use super::*;
 
@@ -505,16 +507,62 @@ mod tests {
         );
     }
 
+    fn pending_frame(
+        mut stream: signal::Stream<Entry, Entry>,
+    ) -> (
+        mpsc::Receiver<()>,
+        mpsc::Receiver<Option<Frame<Entry, Entry>>>,
+    ) {
+        let (started_send, started) = mpsc::sync_channel(1);
+        let (finished_send, finished) = mpsc::sync_channel(1);
+        tokio::spawn(async move {
+            started_send.send(()).expect("test receives start");
+            finished_send
+                .send(stream.next().await)
+                .expect("test receives stream conclusion");
+        });
+        (started, finished)
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn stream_only_holds_a_weak_owner_port() {
+    async fn stopped_publisher_closes_a_pending_stream() {
+        let actor = matrix(2, 1).await;
+        let publisher = actor.ask(TestPublisher).await.expect("publisher");
+        let mut stream = publisher.ask(PublisherOpen).await.expect("open");
+        assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+        let (started, finished) = pending_frame(stream);
+        started
+            .recv_timeout(Duration::from_millis(250))
+            .expect("pending stream task starts");
+        let stopped = publisher.downgrade();
+        publisher.kill();
+        drop(publisher);
+        stopped.wait_for_shutdown().await;
+        assert_eq!(
+            finished
+                .recv_timeout(Duration::from_millis(250))
+                .expect("closed Publisher concludes stream"),
+            None
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dropped_matrix_releases_its_publisher_and_pending_stream() {
         let actor = matrix(2, 1).await;
         let mut stream = actor.ask(TestOpen).await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
-        let pending = tokio::spawn(async move { stream.next().await });
-        for _ in 0..4 {
-            tokio::task::yield_now().await;
-        }
+        let (started, finished) = pending_frame(stream);
+        started
+            .recv_timeout(Duration::from_millis(250))
+            .expect("pending stream task starts");
+        let stopped = actor.downgrade();
         drop(actor);
-        assert_eq!(pending.await.expect("stream task"), None);
+        stopped.wait_for_shutdown().await;
+        assert_eq!(
+            finished
+                .recv_timeout(Duration::from_millis(250))
+                .expect("dropped Matrix concludes stream"),
+            None
+        );
     }
 }
