@@ -15,7 +15,7 @@ use signal::{Following, Frame};
 use tokio::sync::watch;
 
 use crate::{
-    Capacity, CapacityRefusal, Reached, Subscribable,
+    Capacity, CapacityRefusal, Publishing, Reached, Subscribable,
     matrix::{Matrix, Memorizable, Position, Pull, PullCount, PullReply},
 };
 
@@ -55,6 +55,23 @@ impl<Record: Memorizable> Subscribable for Publisher<Record> {
 
     fn state(&self) -> Self::State {
         self.record()
+    }
+}
+
+impl<Record: Memorizable> Publishing for Publisher<Record> {
+    type State = Record;
+    type Change = Record::Change;
+
+    fn publish(&mut self, change: Self::Change) -> Reached {
+        Publisher::publish(self, change)
+    }
+
+    fn resize(&mut self, capacity: Capacity) -> Result<Reached, CapacityRefusal> {
+        Publisher::resize(self, capacity)
+    }
+
+    fn open(&mut self) -> signal::Stream<Self::State, Self::Change> {
+        Publisher::open(self)
     }
 }
 

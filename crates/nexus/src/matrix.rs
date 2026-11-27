@@ -13,7 +13,7 @@ use kameo::{
 };
 
 use crate::{
-    Capacity, CapacityRefusal, Reached,
+    Capacity, CapacityRefusal, Publishing, Reached,
     publisher::{Publisher, ValidatedCapacity, checked_capacity},
 };
 use signal::Following;
@@ -130,7 +130,7 @@ impl<Record: Memorizable> Matrix<Record> {
     pub fn change(&mut self, change: &Record::Change) -> Result<Reached, Record::Refusal> {
         let record = Record::commit(&mut self.backend, change)?;
         let change = Record::committed_change(record);
-        Ok(self.publisher.publish(change))
+        Ok(Publishing::publish(&mut self.publisher, change))
     }
 
     /// Returns the exact record Matrix adopted from load or commit.
@@ -140,11 +140,11 @@ impl<Record: Memorizable> Matrix<Record> {
 
     /// Opens a stream over Matrix's same standing record and bounded history.
     pub fn open(&mut self) -> signal::Stream<Record, Record::Change> {
-        self.publisher.open()
+        Publishing::open(&mut self.publisher)
     }
 
     pub fn resize(&mut self, capacity: Capacity) -> Result<Reached, CapacityRefusal> {
-        self.publisher.resize(capacity)
+        Publishing::resize(&mut self.publisher, capacity)
     }
 }
 
