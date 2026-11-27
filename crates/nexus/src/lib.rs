@@ -11,6 +11,7 @@
 
 mod authority;
 mod configuration;
+mod history;
 mod matrix;
 #[rustfmt::skip]
 #[path = "generated/library.rs"]
