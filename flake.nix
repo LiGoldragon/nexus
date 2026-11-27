@@ -2,7 +2,7 @@
   description = "Nexus — the universal library and the serving every Nexus shares";
 
   inputs = {
-    base.url = "github:LiGoldragon/build-base/ae8a88e595ee360352710ae7d20aedd1366a5f31";
+    base.url = "github:LiGoldragon/build-base/b1b647f87b4efc2dc2dba41b2acc5ca49937be93";
     # The generator that regenerates each committed Ethos generation for its check.
     ethos-zero = {
       url = "github:LiGoldragon/ethos-zero/2999292dc67c8608e54d32c333c550b29153cbff";
