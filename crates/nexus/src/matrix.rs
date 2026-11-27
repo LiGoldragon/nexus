@@ -4,7 +4,6 @@ use std::marker::PhantomData;
 
 use kameo::{
     actor::{Actor, ActorRef, Spawn},
-    message::{Context, Message},
     reply::ReplyError,
 };
 use signal::Following;
@@ -12,8 +11,8 @@ use signal::Following;
 use crate::{
     Capacity, CapacityRefusal, Reached,
     publisher::{
-        Publisher, PublisherOpen, PublisherPublish, PublisherPull, PublisherRead, PublisherResize,
-        PublisherStart, PullCount, ValidatedCapacity, checked_capacity,
+        Publisher, PublisherOpen, PublisherPublish, PublisherRead, PublisherResize, PublisherStart,
+        PullCount, ValidatedCapacity, checked_capacity,
     },
 };
 
@@ -122,7 +121,9 @@ impl<Record: Memorizable> Actor for Matrix<Record> {
 
 #[cfg(test)]
 mod tests {
+    use crate::publisher::{Position, PublisherPull, PullReply};
     use futures_util::StreamExt;
+    use kameo::message::{Context, Message};
     use signal::Frame;
     use std::future::{Future, poll_fn};
     use std::io;
