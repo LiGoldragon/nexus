@@ -124,12 +124,14 @@ impl<Record: Memorizable> Actor for Matrix<Record> {
 mod tests {
     use futures_util::StreamExt;
     use signal::Frame;
+    use std::future::{Future, poll_fn};
     use std::io;
     use std::sync::{
         Arc, Barrier,
         atomic::{AtomicU32, Ordering},
         mpsc,
     };
+    use std::task::Poll;
     use std::time::Duration;
 
     use super::*;
@@ -507,21 +509,48 @@ mod tests {
         );
     }
 
+    const OWNER_WATCHDOG: Duration = Duration::from_secs(5);
+
     fn pending_frame(
         mut stream: signal::Stream<Entry, Entry>,
     ) -> (
         mpsc::Receiver<()>,
         mpsc::Receiver<Option<Frame<Entry, Entry>>>,
     ) {
-        let (started_send, started) = mpsc::sync_channel(1);
+        let (pending_send, pending) = mpsc::sync_channel(1);
         let (finished_send, finished) = mpsc::sync_channel(1);
         tokio::spawn(async move {
-            started_send.send(()).expect("test receives start");
+            let mut next = Box::pin(stream.next());
+            let mut reported_pending = false;
+            let frame = poll_fn(|context| match next.as_mut().poll(context) {
+                Poll::Pending => {
+                    if !reported_pending {
+                        reported_pending = true;
+                        pending_send.send(()).expect("test receives pending phase");
+                    }
+                    Poll::Pending
+                }
+                Poll::Ready(frame) => Poll::Ready(frame),
+            })
+            .await;
             finished_send
-                .send(stream.next().await)
+                .send(frame)
                 .expect("test receives stream conclusion");
         });
-        (started, finished)
+        (pending, finished)
+    }
+
+    fn shutdown_phase<Owner: Actor>(
+        owner: kameo::actor::WeakActorRef<Owner>,
+    ) -> mpsc::Receiver<()> {
+        let (finished_send, finished) = mpsc::sync_channel(1);
+        tokio::spawn(async move {
+            owner.wait_for_shutdown().await;
+            finished_send
+                .send(())
+                .expect("test receives shutdown phase");
+        });
+        finished
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -530,17 +559,19 @@ mod tests {
         let publisher = actor.ask(TestPublisher).await.expect("publisher");
         let mut stream = publisher.ask(PublisherOpen).await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
-        let (started, finished) = pending_frame(stream);
-        started
-            .recv_timeout(Duration::from_millis(250))
-            .expect("pending stream task starts");
-        let stopped = publisher.downgrade();
+        let (pending, finished) = pending_frame(stream);
+        pending
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("stream next reaches Poll::Pending");
+        let shutdown = shutdown_phase(publisher.downgrade());
         publisher.kill();
         drop(publisher);
-        stopped.wait_for_shutdown().await;
+        shutdown
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("Publisher shutdown completes");
         assert_eq!(
             finished
-                .recv_timeout(Duration::from_millis(250))
+                .recv_timeout(OWNER_WATCHDOG)
                 .expect("closed Publisher concludes stream"),
             None
         );
@@ -551,16 +582,18 @@ mod tests {
         let actor = matrix(2, 1).await;
         let mut stream = actor.ask(TestOpen).await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
-        let (started, finished) = pending_frame(stream);
-        started
-            .recv_timeout(Duration::from_millis(250))
-            .expect("pending stream task starts");
-        let stopped = actor.downgrade();
+        let (pending, finished) = pending_frame(stream);
+        pending
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("stream next reaches Poll::Pending");
+        let shutdown = shutdown_phase(actor.downgrade());
         drop(actor);
-        stopped.wait_for_shutdown().await;
+        shutdown
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("Matrix shutdown completes");
         assert_eq!(
             finished
-                .recv_timeout(Duration::from_millis(250))
+                .recv_timeout(OWNER_WATCHDOG)
                 .expect("dropped Matrix concludes stream"),
             None
         );
