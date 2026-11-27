@@ -32,6 +32,7 @@ pub use admission::ValidAdmission;
 pub use async_exchange::{
     AsyncEndingFrameReading, AsyncFrameWriting, AsyncIdleFrameReading, AsyncValueWriting,
 };
+pub(crate) use exchange::admitted_length;
 pub use exchange::{
     EndingFrameReading, ExchangeError, IdleFrameReading, ValueRestoring, ValueWriting,
 };

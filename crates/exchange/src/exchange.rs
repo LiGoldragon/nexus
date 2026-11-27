@@ -14,8 +14,8 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use signal::{
-    ExchangeFault, FRAME_PREFIX_BYTES, FrameBody, FrameCapacity, FrameError,
-    FramePrefix, FrameWriting, HandshakeReceipt, LengthDeclaring, Restorable, Signal, Signalizable,
+    ExchangeFault, FRAME_PREFIX_BYTES, FrameBody, FrameCapacity, FrameError, FramePrefix,
+    FrameWriting, HandshakeReceipt, LengthDeclaring, Restorable, Signal, Signalizable,
 };
 
 use crate::DeadlineStream;
