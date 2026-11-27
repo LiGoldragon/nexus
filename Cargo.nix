@@ -883,6 +883,13 @@ rec {
           "serde" = [ "dep:serde_core" "dep:serde" ];
         };
       };
+      "heck" = rec {
+        crateName = "heck";
+        version = "0.5.0";
+        edition = "2021";
+        sha256 = "1sjmpsdl8czyh9ywl3qcsfsq9a307dg4ni2vnlwgnzzqhc4y0113";
+
+      };
       "indexmap" = rec {
         crateName = "indexmap";
         version = "2.14.2";
@@ -963,6 +970,11 @@ rec {
             packageId = "futures";
           }
           {
+            name = "kameo_macros";
+            packageId = "kameo_macros";
+            optional = true;
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];
@@ -971,6 +983,11 @@ rec {
             name = "tokio";
             packageId = "tokio";
             features = [ "macros" "rt" "sync" "time" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            optional = true;
           }
         ];
         devDependencies = [
@@ -990,6 +1007,34 @@ rec {
           "remote" = [ "dep:const-fnv1a-hash" "dep:const-str" "dep:either" "dep:libp2p" "dep:linkme" "dep:rmp-serde" ];
           "tracing" = [ "dep:tracing" "tokio/tracing" ];
         };
+        resolvedDefaultFeatures = [ "default" "macros" "tracing" ];
+      };
+      "kameo_macros" = rec {
+        crateName = "kameo_macros";
+        version = "0.21.1";
+        edition = "2024";
+        sha256 = "0miq3vvrbd0vq57x1vplqgbwb1frvbxs1bzvx3l6xf3fjxan0mpp";
+        procMacro = true;
+        dependencies = [
+          {
+            name = "heck";
+            packageId = "heck";
+          }
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            features = [ "extra-traits" "full" ];
+          }
+        ];
+
       };
       "libc" = rec {
         crateName = "libc";
@@ -1186,7 +1231,6 @@ rec {
           {
             name = "kameo";
             packageId = "kameo";
-            usesDefaultFeatures = false;
           }
           {
             name = "protos";
@@ -1229,7 +1273,7 @@ rec {
             name = "tokio";
             packageId = "tokio";
             usesDefaultFeatures = false;
-            features = [ "sync" "rt" "macros" ];
+            features = [ "sync" "rt" "rt-multi-thread" "macros" ];
           }
         ];
         features = {
@@ -2181,7 +2225,7 @@ rec {
           "proc-macro" = [ "proc-macro2/proc-macro" "quote?/proc-macro" ];
           "test" = [ "syn-test-suite/all-features" ];
         };
-        resolvedDefaultFeatures = [ "clone-impls" "default" "derive" "full" "parsing" "printing" "proc-macro" ];
+        resolvedDefaultFeatures = [ "clone-impls" "default" "derive" "extra-traits" "full" "parsing" "printing" "proc-macro" "visit-mut" ];
       };
       "syn 3.0.5" = rec {
         crateName = "syn";
@@ -2517,6 +2561,11 @@ rec {
             packageId = "pin-project-lite";
           }
           {
+            name = "tracing-attributes";
+            packageId = "tracing-attributes";
+            optional = true;
+          }
+          {
             name = "tracing-core";
             packageId = "tracing-core";
             usesDefaultFeatures = false;
@@ -2531,7 +2580,38 @@ rec {
           "tracing-attributes" = [ "dep:tracing-attributes" ];
           "valuable" = [ "tracing-core/valuable" ];
         };
-        resolvedDefaultFeatures = [ "std" ];
+        resolvedDefaultFeatures = [ "attributes" "default" "std" "tracing-attributes" ];
+      };
+      "tracing-attributes" = rec {
+        crateName = "tracing-attributes";
+        version = "0.1.31";
+        edition = "2018";
+        sha256 = "1np8d77shfvz0n7camx2bsf1qw0zg331lra0hxb4cdwnxjjwz43l";
+        procMacro = true;
+        libName = "tracing_attributes";
+        authors = [
+          "Tokio Contributors <team@tokio.rs>"
+          "Eliza Weisman <eliza@buoyant.io>"
+          "David Barsky <dbarsky@amazon.com>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            usesDefaultFeatures = false;
+            features = [ "full" "parsing" "printing" "visit-mut" "clone-impls" "extra-traits" "proc-macro" ];
+          }
+        ];
+        features = {
+        };
       };
       "tracing-core" = rec {
         crateName = "tracing-core";
