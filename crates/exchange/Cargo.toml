@@ -17,7 +17,7 @@ datom-codec = { git = "https://github.com/LiGoldragon/datom-codec", rev = "09a05
 protos = { git = "https://github.com/LiGoldragon/protos", rev = "c93b598", optional = true }
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
 signal = { git = "https://github.com/LiGoldragon/signal", rev = "4f5cbb9", default-features = false }
-shared-translator = { package = "translator", git = "https://github.com/LiGoldragon/translator", rev = "29601a3", default-features = false, features = ["unix"] }
+shared-translator = { package = "translator", git = "https://github.com/LiGoldragon/translator", rev = "fc037957ca0887165fee69abbc0eea5169b5980a", default-features = false, features = ["unix"] }
 tokio = { version = "=1.53.1", default-features = false, features = ["io-util", "net", "time"] }
 
 [dev-dependencies]
