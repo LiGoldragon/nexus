@@ -18,6 +18,7 @@
 
 mod admission;
 mod exchange;
+mod framing;
 #[rustfmt::skip]
 #[path = "generated/exchange.rs"]
 mod generated;
@@ -30,11 +31,12 @@ pub use admission::ValidAdmission;
 pub use exchange::{
     EndingFrameReading, ExchangeError, IdleFrameReading, ValueRestoring, ValueWriting,
 };
+pub use framing::maximum_wire_frame_bytes;
 pub use generated::{
     Admission, ComponentName, ComponentTitle, FrameCapacityBytes, FrameDeadlineMilliseconds, Kind,
     Lane, LaneFailing, LaneFailure, LaneFault, MemoryFile, MemoryNaming, MetaNexusSocket,
     MetaTranslatorSocket, Named, PublicNexusSocket, PublicTranslatorSocket, RetryDelayMilliseconds,
-    SocketNames, SocketNaming,
+    SocketNames, SocketNaming, WireFraming,
 };
 pub use memory::MemoryPlacing;
 pub use paths::SocketPaths;
