@@ -12,6 +12,10 @@ publish = false
 nexus-exchange = { path = "../exchange", version = "0.3.0" }
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
 signal = { git = "https://github.com/LiGoldragon/signal", rev = "4f5cbb9", default-features = false }
+tokio = { version = "=1.53.1", default-features = false, features = ["net"] }
+
+[dev-dependencies]
+tokio = { version = "=1.53.1", default-features = false, features = ["io-util", "net", "rt", "time"] }
 
 [lints.rust]
 unsafe_code = "forbid"

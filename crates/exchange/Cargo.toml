@@ -18,9 +18,11 @@ protos = { git = "https://github.com/LiGoldragon/protos", rev = "c93b598", optio
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
 signal = { git = "https://github.com/LiGoldragon/signal", rev = "4f5cbb9", default-features = false }
 shared-translator = { package = "translator", git = "https://github.com/LiGoldragon/translator", rev = "29601a3", default-features = false, features = ["unix"] }
+tokio = { version = "=1.53.1", default-features = false, features = ["io-util", "net", "time"] }
 
 [dev-dependencies]
 libc = "0.2"
+tokio = { version = "=1.53.1", default-features = false, features = ["io-util", "net", "rt", "time"] }
 
 [lints.rust]
 unsafe_code = "forbid"
