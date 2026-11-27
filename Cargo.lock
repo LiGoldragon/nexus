@@ -392,6 +392,7 @@ dependencies = [
  "protos",
  "rkyv",
  "signal",
+ "tokio",
  "translator",
 ]
 
@@ -402,6 +403,7 @@ dependencies = [
  "nexus-exchange",
  "rkyv",
  "signal",
+ "tokio",
 ]
 
 [[package]]

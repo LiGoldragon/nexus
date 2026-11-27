@@ -1310,6 +1310,12 @@ rec {
             usesDefaultFeatures = false;
           }
           {
+            name = "tokio";
+            packageId = "tokio";
+            usesDefaultFeatures = false;
+            features = [ "io-util" "net" "time" ];
+          }
+          {
             name = "translator";
             packageId = "translator";
             rename = "shared-translator";
@@ -1321,6 +1327,12 @@ rec {
           {
             name = "libc";
             packageId = "libc";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            usesDefaultFeatures = false;
+            features = [ "io-util" "net" "rt" "time" ];
           }
         ];
         features = {
@@ -1349,6 +1361,20 @@ rec {
             name = "signal";
             packageId = "signal";
             usesDefaultFeatures = false;
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            usesDefaultFeatures = false;
+            features = [ "net" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            usesDefaultFeatures = false;
+            features = [ "io-util" "net" "rt" "time" ];
           }
         ];
 
