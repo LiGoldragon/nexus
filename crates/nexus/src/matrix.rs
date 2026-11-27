@@ -90,6 +90,13 @@ where
     pub fn records(&self) -> Record {
         self.publisher.state()
     }
+
+    /// Opens a typed subscription on the same state that reads return.
+    /// Generated watch-message handlers return this stream directly; no
+    /// parallel subscription state is kept by Matrix.
+    pub fn open(&self) -> signal::Stream<Record, Record::Change> {
+        self.publisher.open()
+    }
 }
 
 impl<Record> Actor for Matrix<Record>
