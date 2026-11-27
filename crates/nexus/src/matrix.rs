@@ -14,8 +14,7 @@ use crate::{
     Capacity, CapacityRefusal,
     publisher::{
         CommitPort, CommitQueueCapacity, MailboxCapacity, Publisher, PublisherCapability,
-        PublisherStart, PullCount, ValidatedCapacity,
-        checked_capacity,
+        PublisherStart, PullCount, ValidatedCapacity, checked_capacity,
     },
 };
 
@@ -233,11 +232,11 @@ mod tests {
             if change.key == 0 {
                 return Err(io::Error::other("refused"));
             }
-            if backend.gate_value == change.value {
-                if let Some(gate) = &backend.gate {
-                    gate.entered.wait();
-                    gate.release.wait();
-                }
+            if backend.gate_value == change.value
+                && let Some(gate) = &backend.gate
+            {
+                gate.entered.wait();
+                gate.release.wait();
             }
             let committed = Self {
                 key: change.key,
@@ -470,7 +469,7 @@ mod tests {
         first.kill();
         drop(first);
 
-        let (restarted, capability) = matrix_with(backend, 2, 1).await;
+        let (_restarted, capability) = matrix_with(backend, 2, 1).await;
         let mut stream = capability.open().await.expect("open");
         assert_eq!(
             stream.next().await,
