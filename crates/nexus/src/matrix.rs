@@ -24,7 +24,10 @@ use signal::Following;
 /// contract. Matrix is started on Kameo's dedicated blocking thread, remains
 /// the only owner of the backend, and adopts only the exact record returned by
 /// a successful commit.
-pub trait Memorizable: Following + Clone + Send + Sync + 'static {
+pub trait Memorizable: Following + Clone + Send + Sync + 'static
+where
+    Self::Change: Clone + Send + Sync + 'static,
+{
     type Backend: Send + 'static;
     type Refusal: ReplyError;
 
