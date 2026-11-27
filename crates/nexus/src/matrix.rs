@@ -233,7 +233,7 @@ mod tests {
             _: TestOpen,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            Ok(self.open().await.expect("test Publisher is live"))
+            Ok(self.open().await)
         }
     }
 
@@ -269,7 +269,7 @@ mod tests {
             _: TestRead,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            Ok(self.records().await.expect("test Publisher is live"))
+            Ok(self.records().await)
         }
     }
 
