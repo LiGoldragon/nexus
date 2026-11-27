@@ -78,9 +78,9 @@ assertion that a stream's state bears it.
   the new capacity carries it over exactly, one further behind is handed
   `Lagged` with the state as it stands when it next reads, and the position
   rule keeps what follows exact.
-- When the Publisher is dropped each stream finishes after the changes still
-  kept for it; a subscription is one
-  exchange, and the serving side ends it with the exchange's `Delivery::End`.
+- When Matrix drops its sole FIFO sender, Publisher drains every buffered commit,
+  then ends with the exchange's `Delivery::End`; it owes no final `Changed` to a
+  quiet subscriber that did not pull. This termination is not Publisher recovery.
 
 The position is never a wire value; the frames are `signal::Frame`.
 
