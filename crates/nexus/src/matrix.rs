@@ -409,7 +409,7 @@ mod tests {
         drop(first);
 
         let restarted = matrix_with(backend, 2, 1).await;
-        let mut stream = restarted.ask(Open).await.expect("open");
+        let mut stream = restarted.ask(TestOpen).await.expect("open");
         assert_eq!(
             stream.next().await,
             Some(Frame::Opened(entry(1, Some(109))))
@@ -424,11 +424,13 @@ mod tests {
 
         assert!(!change(&actor, entry(0, Some(99))).await);
         assert_eq!(actor.ask(TestRead).await.expect("read"), entry(1, Some(0)));
-        assert!(
-            tokio::time::timeout(Duration::from_millis(20), stream.next())
+        assert!(matches!(
+            actor
+                .ask(Pull::after(Position(0), PullCount::ONE.get()))
                 .await
-                .is_err()
-        );
+                .expect("pull"),
+            PullReply::Current
+        ));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
