@@ -5,6 +5,9 @@
 //! retained changes, registrations, and capacity. A returned stream retains
 //! only its private cursor, a level-triggered wake receiver, and a weak pull
 //! port; it cannot keep the actor alive.
+//!
+//! This first binding is deliberately Matrix-only: an independent owner needs
+//! a generated typed pull-port contract before it can bind this publisher.
 
 use std::collections::VecDeque;
 use std::pin::Pin;
