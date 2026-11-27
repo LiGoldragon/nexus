@@ -11,10 +11,10 @@ use kameo::{
 use signal::Following;
 
 use crate::{
-    Capacity, CapacityRefusal, Reached,
+    Capacity, CapacityRefusal,
     publisher::{
         CommitPort, CommitQueueCapacity, MailboxCapacity, Publisher, PublisherCapability,
-        PublisherOpen, PublisherResize, PublisherStart, PullCount, ValidatedCapacity,
+        PublisherStart, PullCount, ValidatedCapacity,
         checked_capacity,
     },
 };

@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 
-use std::future::{Future, poll_fn};
+use std::future::poll_fn;
 use std::task::Poll;
 
 use futures_util::stream::{self, StreamExt};
@@ -355,89 +355,87 @@ where
     /// the commit FIFO is folded before the next ordinary message dispatch.
     /// A lifecycle signal observed before an ordinary message interrupts this
     /// loop; Pull/Open/Resize never do.
-    fn next(
+    async fn next(
         &mut self,
         _: WeakActorRef<Self>,
         mailbox_rx: &mut MailboxReceiver<Self>,
-    ) -> impl Future<Output = Result<Option<Signal<Self>>, Self::Error>> + Send {
-        async move {
-            loop {
-                // Check a lifecycle signal before taking a commit. A normal
-                // message is held in the one-slot deferred field while every
-                // commit currently waiting at the FIFO takes precedence.
-                if self.deferred.is_none() {
-                    match mailbox_rx.try_recv() {
-                        Ok(
-                            signal @ (Signal::Stop
-                            | Signal::LinkDied { .. }
-                            | Signal::SupervisorRestart
-                            | Signal::StartupFinished
-                            | Signal::Callback { .. }),
-                        ) => return Ok(Some(signal)),
-                        Ok(signal @ Signal::Message { .. }) => self.deferred = Some(signal),
-                        Err(mpsc::error::TryRecvError::Empty) => {}
-                        Err(mpsc::error::TryRecvError::Disconnected) => return Ok(None),
-                    }
+    ) -> Result<Option<Signal<Self>>, Self::Error> {
+        loop {
+            // Check a lifecycle signal before taking a commit. A normal
+            // message is held in the one-slot deferred field while every
+            // commit currently waiting at the FIFO takes precedence.
+            if self.deferred.is_none() {
+                match mailbox_rx.try_recv() {
+                    Ok(
+                        signal @ (Signal::Stop
+                        | Signal::LinkDied { .. }
+                        | Signal::SupervisorRestart
+                        | Signal::StartupFinished
+                        | Signal::Callback { .. }),
+                    ) => return Ok(Some(signal)),
+                    Ok(signal @ Signal::Message { .. }) => self.deferred = Some(signal),
+                    Err(mpsc::error::TryRecvError::Empty) => {}
+                    Err(mpsc::error::TryRecvError::Disconnected) => return Ok(None),
                 }
+            }
 
-                if let Some(commits) = self.commits.as_mut() {
-                    match commits.try_recv() {
-                        Ok(change) => {
-                            self.publish(change);
-                            // Drain until this bounded FIFO is empty. In
-                            // particular, never dispatch a deferred Pull
-                            // between members of the same queued commit run.
-                            continue;
-                        }
-                        Err(mpsc::error::TryRecvError::Empty) => {}
-                        // Tokio reports Disconnected only after every buffered
-                        // change was received. Matrix was the sole sender, so
-                        // a surviving capability cannot keep this incarnation
-                        // alive once its durable handoff has drained.
-                        Err(mpsc::error::TryRecvError::Disconnected) => return Ok(None),
-                    }
-                }
-                if let Some(signal) = self.deferred.take() {
-                    return Ok(Some(signal));
-                }
-
-                // Do not require Tokio's `macros` feature here. `poll_fn`
-                // registers both bounded queues with the executor. When a
-                // mailbox message and a commit are both ready, the message is
-                // kept in the one-slot deferred field and the commit wins.
-                let input = poll_fn(|context| match mailbox_rx.poll_recv(context) {
-                    Poll::Ready(Some(signal @ Signal::Message { .. })) => {
-                        if let Some(commits) = self.commits.as_mut() {
-                            match commits.poll_recv(context) {
-                                Poll::Ready(Some(change)) => {
-                                    self.deferred = Some(signal);
-                                    Poll::Ready(NextInput::Commit(Some(change)))
-                                }
-                                Poll::Ready(None) => Poll::Ready(NextInput::Commit(None)),
-                                Poll::Pending => Poll::Ready(NextInput::Signal(Some(signal))),
-                            }
-                        } else {
-                            Poll::Ready(NextInput::Signal(Some(signal)))
-                        }
-                    }
-                    Poll::Ready(signal) => Poll::Ready(NextInput::Signal(signal)),
-                    Poll::Pending => match self.commits.as_mut() {
-                        Some(commits) => match commits.poll_recv(context) {
-                            Poll::Ready(change) => Poll::Ready(NextInput::Commit(change)),
-                            Poll::Pending => Poll::Pending,
-                        },
-                        None => Poll::Pending,
-                    },
-                })
-                .await;
-
-                match input {
-                    NextInput::Signal(signal) => return Ok(signal),
-                    NextInput::Commit(Some(change)) => {
+            if let Some(commits) = self.commits.as_mut() {
+                match commits.try_recv() {
+                    Ok(change) => {
                         self.publish(change);
+                        // Drain until this bounded FIFO is empty. In
+                        // particular, never dispatch a deferred Pull
+                        // between members of the same queued commit run.
+                        continue;
                     }
-                    NextInput::Commit(None) => return Ok(None),
+                    Err(mpsc::error::TryRecvError::Empty) => {}
+                    // Tokio reports Disconnected only after every buffered
+                    // change was received. Matrix was the sole sender, so
+                    // a surviving capability cannot keep this incarnation
+                    // alive once its durable handoff has drained.
+                    Err(mpsc::error::TryRecvError::Disconnected) => return Ok(None),
                 }
+            }
+            if let Some(signal) = self.deferred.take() {
+                return Ok(Some(signal));
+            }
+
+            // Do not require Tokio's `macros` feature here. `poll_fn`
+            // registers both bounded queues with the executor. When a
+            // mailbox message and a commit are both ready, the message is
+            // kept in the one-slot deferred field and the commit wins.
+            let input = poll_fn(|context| match mailbox_rx.poll_recv(context) {
+                Poll::Ready(Some(signal @ Signal::Message { .. })) => {
+                    if let Some(commits) = self.commits.as_mut() {
+                        match commits.poll_recv(context) {
+                            Poll::Ready(Some(change)) => {
+                                self.deferred = Some(signal);
+                                Poll::Ready(NextInput::Commit(Some(change)))
+                            }
+                            Poll::Ready(None) => Poll::Ready(NextInput::Commit(None)),
+                            Poll::Pending => Poll::Ready(NextInput::Signal(Some(signal))),
+                        }
+                    } else {
+                        Poll::Ready(NextInput::Signal(Some(signal)))
+                    }
+                }
+                Poll::Ready(signal) => Poll::Ready(NextInput::Signal(signal)),
+                Poll::Pending => match self.commits.as_mut() {
+                    Some(commits) => match commits.poll_recv(context) {
+                        Poll::Ready(change) => Poll::Ready(NextInput::Commit(change)),
+                        Poll::Pending => Poll::Pending,
+                    },
+                    None => Poll::Pending,
+                },
+            })
+            .await;
+
+            match input {
+                NextInput::Signal(signal) => return Ok(signal),
+                NextInput::Commit(Some(change)) => {
+                    self.publish(change);
+                }
+                NextInput::Commit(None) => return Ok(None),
             }
         }
     }
