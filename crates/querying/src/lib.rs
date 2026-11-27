@@ -551,8 +551,8 @@ mod tests {
         ready
             .recv_timeout(Duration::from_secs(1))
             .expect("Nexus listener is ready");
-        let (first, first_answered) = std::sync::mpsc::sync_channel(1);
-        let (pending, next_read_pending) = std::sync::mpsc::sync_channel(1);
+        let (first_answered, first) = std::sync::mpsc::sync_channel(1);
+        let (next_read_pending, pending) = std::sync::mpsc::sync_channel(1);
         let (stop, stopped) = std::sync::mpsc::sync_channel(1);
         let (joined, owner_joined) = std::sync::mpsc::sync_channel(1);
         let owner = std::thread::spawn(move || {
@@ -610,7 +610,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(1))
             .expect("next delivery is pending");
         stop.send(()).expect("stop owner");
-        joined
+        owner_joined
             .recv_timeout(Duration::from_secs(1))
             .expect("owner joined follow");
         eof.recv_timeout(Duration::from_secs(1))

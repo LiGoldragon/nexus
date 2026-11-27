@@ -389,7 +389,7 @@ mod tests {
             expected
         );
 
-        let (sync_reader, async_writer) = StdUnixStream::pair().expect("socket pair");
+        let (mut sync_reader, async_writer) = StdUnixStream::pair().expect("socket pair");
         let mut async_writer = asynchronous(async_writer);
         runtime()
             .block_on(AsyncLaneWriting::write_lane_frame(

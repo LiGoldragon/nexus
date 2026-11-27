@@ -141,7 +141,7 @@ mod tests {
     use std::io::Write;
     use std::os::unix::net::UnixStream as StdUnixStream;
 
-    use signal::{FrameBody, FrameCapacity, FrameError, FrameReading, FrameWriting};
+    use signal::{FrameBody, FrameCapacity, FrameError, FrameReading};
 
     use super::{AsyncEndingFrameReading, AsyncFrameWriting};
 
