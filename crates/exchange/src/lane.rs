@@ -256,6 +256,7 @@ fn encode_kind(kind: &Kind) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::maximum_wire_frame_bytes;
     use std::io::Cursor;
 
     #[test]
@@ -291,6 +292,37 @@ mod tests {
             bytes.read_lane_frame(128),
             Err(TransportError::TooLarge)
         ));
+    }
+
+    #[test]
+    fn a_declared_frame_above_the_wire_bound_is_refused_from_its_prefix_alone() {
+        struct PrefixOnly {
+            prefix: [u8; 4],
+            prefix_read: bool,
+        }
+
+        impl std::io::Read for PrefixOnly {
+            fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+                assert!(!self.prefix_read, "the decoder must not read a frame body");
+                assert_eq!(bytes.len(), 4, "the decoder reads only the length prefix");
+                bytes.copy_from_slice(&self.prefix);
+                self.prefix_read = true;
+                Ok(bytes.len())
+            }
+        }
+
+        let maximum = maximum_wire_frame_bytes();
+        let declared = u32::try_from(maximum + 1).expect("wire maximum leaves one u32 value");
+        let mut bytes = PrefixOnly {
+            prefix: declared.to_be_bytes(),
+            prefix_read: false,
+        };
+
+        assert!(matches!(
+            bytes.read_lane_frame(maximum),
+            Err(TransportError::TooLarge)
+        ));
+        assert!(bytes.prefix_read, "the length prefix was read");
     }
 
     #[test]
