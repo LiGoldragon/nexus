@@ -373,6 +373,7 @@ mod tests {
             MatrixStart::new((), Capacity(1), PullCount::ONE).expect("valid start"),
         );
         actor.wait_for_startup().await;
+        actor.wait_for_shutdown().await;
         assert!(!actor.is_alive());
     }
 
