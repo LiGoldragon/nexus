@@ -149,7 +149,7 @@ impl<Record: Memorizable> Matrix<Record> {
 }
 
 impl<Record: Memorizable> Message<Pull> for Matrix<Record> {
-    type Reply = PullReply<Record>;
+    type Reply = Result<PullReply<Record>, std::convert::Infallible>;
 
     async fn handle(
         &mut self,
@@ -180,15 +180,13 @@ impl<Record: Memorizable> Actor for Matrix<Record> {
 
 #[cfg(test)]
 mod tests {
+    use futures_util::StreamExt;
+    use signal::Frame;
     use std::io;
     use std::sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
     };
-    use std::time::Duration;
-
-    use futures_util::StreamExt;
-    use signal::Frame;
 
     use super::*;
 
@@ -442,13 +440,12 @@ mod tests {
     async fn stream_only_holds_a_weak_owner_port() {
         let actor = matrix(2, 1).await;
         let mut stream = actor.ask(Open).await.expect("open");
-        drop(actor);
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
-        assert_eq!(
-            tokio::time::timeout(Duration::from_secs(1), stream.next())
-                .await
-                .expect("stream closes after owner release"),
-            None
-        );
+        let pending = tokio::spawn(async move { stream.next().await });
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        drop(actor);
+        assert_eq!(pending.await.expect("stream task"), None);
     }
 }

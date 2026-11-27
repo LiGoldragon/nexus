@@ -15,7 +15,7 @@ use signal::{Following, Frame};
 use tokio::sync::watch;
 
 use crate::{
-    Capacity, CapacityRefusal, Reached,
+    Capacity, CapacityRefusal, Reached, Subscribable,
     matrix::{Matrix, Memorizable, Position, Pull, PullCount, PullReply},
 };
 
@@ -44,6 +44,15 @@ pub(crate) fn checked_capacity(capacity: Capacity) -> Result<usize, CapacityRefu
         Ok(0) => Err(CapacityRefusal::Zero),
         Ok(count) => Ok(count),
         Err(_) => Err(CapacityRefusal::Negative),
+    }
+}
+
+impl<Record: Memorizable> Subscribable for Publisher<Record> {
+    type State = Record;
+    type Change = Record::Change;
+
+    fn state(&self) -> Self::State {
+        self.record()
     }
 }
 
@@ -164,12 +173,14 @@ impl<Record: Memorizable> Cursor<Record> {
             if let Some(change) = self.pending.pop_front() {
                 return Some((Frame::Changed(change), self));
             }
-            let actor = self.pull.upgrade()?;
-            match actor
-                .ask(Pull::after(self.position, self.pull_count.get()))
-                .await
-                .ok()?
-            {
+            let reply = {
+                let actor = self.pull.upgrade()?;
+                actor
+                    .ask(Pull::after(self.position, self.pull_count.get()))
+                    .await
+                    .ok()?
+            };
+            match reply {
                 PullReply::Changes { through, changes } => {
                     debug_assert!(!changes.is_empty());
                     self.position = through;
