@@ -953,13 +953,13 @@ rec {
       };
       "kameo" = rec {
         crateName = "kameo";
-        version = "0.22.2";
+        version = "0.22.2-loom.1";
         edition = "2024";
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/LiGoldragon/kameo.git";
-          rev = "0ff914facd2dfcf791e0b50e96183e196f37081d";
-          sha256 = "0367qs44c3781fimmld5k6v0hwcsb5b6hgn994xrvmsj3cw1jvag";
+          rev = "306e02ba6cc9fdeec553254e14a1734cfc2e1ee3";
+          sha256 = "1x00wffmz9dcggfz5phg2khl6f4kjjw5rd0ijgxwlsb5sqbdl98l";
         };
         dependencies = [
           {

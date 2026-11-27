@@ -277,8 +277,8 @@ dependencies = [
 
 [[package]]
 name = "kameo"
-version = "0.22.2"
-source = "git+https://github.com/LiGoldragon/kameo.git?rev=0ff914facd2dfcf791e0b50e96183e196f37081d#0ff914facd2dfcf791e0b50e96183e196f37081d"
+version = "0.22.2-loom.1"
+source = "git+https://github.com/LiGoldragon/kameo.git?rev=306e02ba6cc9fdeec553254e14a1734cfc2e1ee3#306e02ba6cc9fdeec553254e14a1734cfc2e1ee3"
 dependencies = [
  "downcast-rs",
  "dyn-clone",
