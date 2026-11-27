@@ -72,10 +72,16 @@ impl<Record: Memorizable> Matrix<Record> {
     pub async fn change(&mut self, change: &Record::Change) -> Result<Record, Record::Refusal> {
         let committed = Record::commit(&mut self.backend, change)?;
         let committed_change = Record::committed_change(committed.clone());
-        let _ = self
+        if self
             .publisher
             .tell(PublisherPublish(committed_change))
-            .await;
+            .await
+            .is_err()
+        {
+            // The record is already durable. Publisher supervision observes the
+            // stopped child and rebuilds from a fresh Matrix load; never commit
+            // this change a second time.
+        }
         Ok(committed)
     }
 
