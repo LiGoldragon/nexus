@@ -110,9 +110,18 @@ pub trait LaneFailing {
         Self: Sized;
 }
 #[rustfmt::skip]
+pub trait WireFraming {
+    const MAXIMUM_FRAME_BYTES: FrameCapacityBytes;
+}
+#[rustfmt::skip]
 const _: () = {
     fn assert_componentname_socketnaming<T: SocketNaming>() {}
     let _ = assert_componentname_socketnaming::<ComponentName>;
     fn assert_componentname_memorynaming<T: MemoryNaming>() {}
     let _ = assert_componentname_memorynaming::<ComponentName>;
+};
+#[rustfmt::skip]
+const _: () = {
+    fn assert_framecapacitybytes_wireframing<T: WireFraming>() {}
+    let _ = assert_framecapacitybytes_wireframing::<FrameCapacityBytes>;
 };
