@@ -14,7 +14,7 @@ use kameo::{
 
 use crate::{
     Capacity, CapacityRefusal, Reached,
-    publisher::{Publisher, checked_capacity},
+    publisher::{Publisher, ValidatedCapacity, checked_capacity},
 };
 use signal::Following;
 
@@ -91,7 +91,7 @@ impl PullCount {
 /// Checked arguments for beginning a Matrix actor.
 pub struct MatrixStart<Record: Memorizable> {
     backend: Record::Backend,
-    capacity: Capacity,
+    capacity: ValidatedCapacity,
     pull_count: PullCount,
     record: PhantomData<fn() -> Record>,
 }
@@ -102,7 +102,7 @@ impl<Record: Memorizable> MatrixStart<Record> {
         capacity: Capacity,
         pull_count: PullCount,
     ) -> Result<Self, CapacityRefusal> {
-        checked_capacity(capacity)?;
+        let capacity = checked_capacity(capacity)?;
         Ok(Self {
             backend,
             capacity,
@@ -156,7 +156,7 @@ impl<Record: Memorizable> Message<Pull> for Matrix<Record> {
         pull: Pull,
         _context: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.publisher.pull(pull.after, pull.count)
+        Ok(self.publisher.pull(pull.after, pull.count))
     }
 }
 
@@ -172,8 +172,7 @@ impl<Record: Memorizable> Actor for Matrix<Record> {
             args.capacity,
             args.pull_count,
             actor_ref.downgrade(),
-        )
-        .expect("MatrixStart checked publisher capacity");
+        );
         Ok(Self { backend, publisher })
     }
 }
@@ -267,14 +266,14 @@ mod tests {
     }
 
     impl Message<TestOpen> for Matrix<Entry> {
-        type Reply = signal::Stream<Entry, Entry>;
+        type Reply = Result<signal::Stream<Entry, Entry>, std::convert::Infallible>;
 
         async fn handle(
             &mut self,
             _: TestOpen,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            self.open()
+            Ok(self.open())
         }
     }
 
@@ -291,14 +290,14 @@ mod tests {
     }
 
     impl Message<TestRead> for Matrix<Entry> {
-        type Reply = Entry;
+        type Reply = Result<Entry, std::convert::Infallible>;
 
         async fn handle(
             &mut self,
             _: TestRead,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            self.records()
+            Ok(self.records())
         }
     }
 
@@ -429,6 +428,22 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn configured_single_change_pulls_preserve_each_retained_position() {
+        let actor = matrix(8, 1).await;
+        let mut stream = actor.ask(TestOpen).await.expect("open");
+        assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+        for value in 1..=3 {
+            assert!(change(&actor, entry(1, Some(value))).await);
+        }
+        for value in 1..=3 {
+            assert_eq!(
+                stream.next().await,
+                Some(Frame::Changed(entry(1, Some(value + 100))))
+            );
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -39,10 +39,12 @@ pub(crate) struct Registration<Record: Memorizable> {
     pub(crate) pull_count: PullCount,
 }
 
-pub(crate) fn checked_capacity(capacity: Capacity) -> Result<usize, CapacityRefusal> {
+pub(crate) struct ValidatedCapacity(usize);
+
+pub(crate) fn checked_capacity(capacity: Capacity) -> Result<ValidatedCapacity, CapacityRefusal> {
     match usize::try_from(capacity.0) {
         Ok(0) => Err(CapacityRefusal::Zero),
-        Ok(count) => Ok(count),
+        Ok(count) => Ok(ValidatedCapacity(count)),
         Err(_) => Err(CapacityRefusal::Negative),
     }
 }
@@ -59,20 +61,20 @@ impl<Record: Memorizable> Subscribable for Publisher<Record> {
 impl<Record: Memorizable> Publisher<Record> {
     pub(crate) fn new(
         record: Record,
-        capacity: Capacity,
+        capacity: ValidatedCapacity,
         pull_count: PullCount,
         pull: WeakActorRef<Matrix<Record>>,
-    ) -> Result<Self, CapacityRefusal> {
+    ) -> Self {
         let (wake, _) = watch::channel(());
-        Ok(Self {
+        Self {
             position: Position(0),
             record,
             kept: VecDeque::new(),
-            capacity: checked_capacity(capacity)?,
+            capacity: capacity.0,
             pull_count,
             wake,
             pull,
-        })
+        }
     }
 
     pub(crate) fn record(&self) -> Record {
@@ -91,7 +93,8 @@ impl<Record: Memorizable> Publisher<Record> {
     }
 
     pub(crate) fn resize(&mut self, capacity: Capacity) -> Result<Reached, CapacityRefusal> {
-        self.capacity = checked_capacity(capacity)?;
+        let capacity = checked_capacity(capacity)?;
+        self.capacity = capacity.0;
         while self.kept.len() > self.capacity {
             self.kept.pop_front();
         }
