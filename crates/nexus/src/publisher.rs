@@ -6,13 +6,17 @@ use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 
+use std::future::{Future, poll_fn};
+use std::task::Poll;
+
 use futures_util::stream::{self, StreamExt};
 use kameo::{
     actor::{Actor, ActorRef, Spawn, WeakActorRef},
+    mailbox::{self, MailboxReceiver, Signal},
     message::{Context, Message},
 };
 use signal::{Following, Frame};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 use crate::{Capacity, CapacityRefusal, Publishing, Reached, Subscribable};
 
@@ -38,6 +42,33 @@ impl PullCount {
 
 #[derive(Clone, Copy)]
 pub(crate) struct ValidatedCapacity(pub(crate) usize);
+
+/// The configured, bounded number of durable commits awaiting this Publisher.
+/// There is intentionally no default: product configuration must supply it.
+#[derive(Clone, Copy)]
+pub struct CommitQueueCapacity(NonZeroUsize);
+impl CommitQueueCapacity {
+    pub const fn new(value: NonZeroUsize) -> Self {
+        Self(value)
+    }
+    const fn get(self) -> usize {
+        self.0.get()
+    }
+}
+
+/// The configured Kameo mailbox capacity for ordinary pull/open/resize/lifecycle work.
+/// There is intentionally no default: product configuration must supply it.
+#[derive(Clone, Copy)]
+pub struct MailboxCapacity(NonZeroUsize);
+impl MailboxCapacity {
+    pub const fn new(value: NonZeroUsize) -> Self {
+        Self(value)
+    }
+    const fn get(self) -> usize {
+        self.0.get()
+    }
+}
+
 pub(crate) fn checked_capacity(capacity: Capacity) -> Result<ValidatedCapacity, CapacityRefusal> {
     match usize::try_from(capacity.0) {
         Ok(0) => Err(CapacityRefusal::Zero),
@@ -67,9 +98,64 @@ pub(crate) enum PullReply<State, Change> {
     },
     Current,
 }
-pub(crate) struct PublisherPublish<Change>(pub(crate) Change);
 pub(crate) struct PublisherOpen;
-pub(crate) struct PublisherRead;
+
+/// Matrix is the only strong holder of this bounded enqueue port. A successful
+/// send means the complete durable change is enqueued, not that a subscriber ran.
+pub(crate) struct CommitPort<Change> {
+    sender: mpsc::Sender<Change>,
+}
+impl<Change: Send + 'static> CommitPort<Change> {
+    pub(crate) async fn enqueue(&self, change: Change) -> Result<(), Change> {
+        self.sender.send(change).await.map_err(|error| error.0)
+    }
+}
+
+pub(crate) struct PublisherBinding<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    pub(crate) actor: ActorRef<Publisher<State, Change>>,
+    pub(crate) commits: CommitPort<Change>,
+}
+
+/// The bound, typed capability a connection owner receives at Matrix startup.
+/// It names one Publisher incarnation and owns no mutable registry/state.
+#[derive(Clone)]
+pub struct PublisherCapability<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    actor: ActorRef<Publisher<State, Change>>,
+}
+impl<State, Change> PublisherCapability<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    pub(crate) fn bound(actor: ActorRef<Publisher<State, Change>>) -> Self {
+        Self { actor }
+    }
+
+    pub async fn open(&self) -> Result<signal::Stream<State, Change>, kameo::error::SendError<()>> {
+        self.actor
+            .ask(PublisherOpen)
+            .await
+            .map_err(|error| error.map_msg(|_| ()))
+    }
+
+    pub async fn resize(
+        &self,
+        capacity: Capacity,
+    ) -> Result<Result<Reached, CapacityRefusal>, kameo::error::SendError<()>> {
+        self.actor
+            .ask(PublisherResize(capacity))
+            .await
+            .map_err(|error| error.map_msg(|_| ()))
+    }
+}
 pub(crate) struct PublisherResize(pub(crate) Capacity);
 
 /// There is no public or unbound Publisher construction path.
@@ -77,14 +163,26 @@ pub(crate) struct PublisherStart<State, Change> {
     state: State,
     capacity: ValidatedCapacity,
     pull_count: PullCount,
+    commit_queue_capacity: CommitQueueCapacity,
+    mailbox_capacity: MailboxCapacity,
+    commits: Option<mpsc::Receiver<Change>>,
     change: PhantomData<fn(Change)>,
 }
 impl<State, Change> PublisherStart<State, Change> {
-    pub(crate) fn new(state: State, capacity: ValidatedCapacity, pull_count: PullCount) -> Self {
+    pub(crate) fn new(
+        state: State,
+        capacity: ValidatedCapacity,
+        pull_count: PullCount,
+        commit_queue_capacity: CommitQueueCapacity,
+        mailbox_capacity: MailboxCapacity,
+    ) -> Self {
         Self {
             state,
             capacity,
             pull_count,
+            commit_queue_capacity,
+            mailbox_capacity,
+            commits: None,
             change: PhantomData,
         }
     }
@@ -102,6 +200,11 @@ where
     pull_count: PullCount,
     wake: watch::Sender<()>,
     pull: WeakActorRef<Self>,
+    // Receiver only: the Publisher never retains its own strong CommitPort sender.
+    commits: Option<mpsc::Receiver<Change>>,
+    // At most one ordinary mailbox signal is deferred while a pending commit
+    // takes precedence. Holding it is bounded and does not create a sender cycle.
+    deferred: Option<Signal<Self>>,
 }
 
 struct Registration<State, Change>
@@ -121,8 +224,16 @@ where
     State: Following<Change = Change> + Clone + Send + 'static,
     Change: Clone + Send + 'static,
 {
-    pub(crate) fn start(start: PublisherStart<State, Change>) -> ActorRef<Self> {
-        Self::spawn(start)
+    pub(crate) fn start(
+        mut start: PublisherStart<State, Change>,
+    ) -> PublisherBinding<State, Change> {
+        let (sender, receiver) = mpsc::channel(start.commit_queue_capacity.get());
+        start.commits = Some(receiver);
+        let actor = Self::spawn_with_mailbox(start, mailbox::bounded(start.mailbox_capacity.get()));
+        PublisherBinding {
+            actor,
+            commits: CommitPort { sender },
+        }
     }
     fn state(&self) -> State {
         self.state.clone()
@@ -207,6 +318,11 @@ where
     }
 }
 
+enum NextInput<A: Actor, Change> {
+    Signal(Option<Signal<A>>),
+    Commit(Option<Change>),
+}
+
 impl<State, Change> Actor for Publisher<State, Change>
 where
     State: Following<Change = Change> + Clone + Send + 'static,
@@ -224,7 +340,100 @@ where
             pull_count: args.pull_count,
             wake,
             pull: actor_ref.downgrade(),
+            commits: Some(
+                args.commits
+                    .expect("Publisher start supplies its commit receiver"),
+            ),
+            deferred: None,
         })
+    }
+
+    /// Kameo's supported multi-channel hook. Every durable commit waiting at
+    /// the commit FIFO is folded before the next ordinary message dispatch.
+    /// A lifecycle signal observed before an ordinary message interrupts this
+    /// loop; Pull/Open/Resize never do.
+    fn next(
+        &mut self,
+        _: WeakActorRef<Self>,
+        mailbox_rx: &mut MailboxReceiver<Self>,
+    ) -> impl Future<Output = Result<Option<Signal<Self>>, Self::Error>> + Send {
+        async move {
+            loop {
+                // Check a lifecycle signal before taking a commit. A normal
+                // message is held in the one-slot deferred field while every
+                // commit currently waiting at the FIFO takes precedence.
+                if self.deferred.is_none() {
+                    match mailbox_rx.try_recv() {
+                        Ok(
+                            signal @ (Signal::Stop
+                            | Signal::LinkDied { .. }
+                            | Signal::SupervisorRestart
+                            | Signal::StartupFinished
+                            | Signal::Callback { .. }),
+                        ) => return Ok(Some(signal)),
+                        Ok(signal @ Signal::Message { .. }) => self.deferred = Some(signal),
+                        Err(mpsc::error::TryRecvError::Empty) => {}
+                        Err(mpsc::error::TryRecvError::Disconnected) => return Ok(None),
+                    }
+                }
+
+                if let Some(commits) = self.commits.as_mut() {
+                    match commits.try_recv() {
+                        Ok(change) => {
+                            self.publish(change);
+                            // Drain until this bounded FIFO is empty. In
+                            // particular, never dispatch a deferred Pull
+                            // between members of the same queued commit run.
+                            continue;
+                        }
+                        Err(mpsc::error::TryRecvError::Empty) => {}
+                        Err(mpsc::error::TryRecvError::Disconnected) => self.commits = None,
+                    }
+                }
+                if let Some(signal) = self.deferred.take() {
+                    return Ok(Some(signal));
+                }
+
+                // Do not require Tokio's `macros` feature here. `poll_fn`
+                // registers both bounded queues with the executor. When a
+                // mailbox message and a commit are both ready, the message is
+                // kept in the one-slot deferred field and the commit wins.
+                let input = poll_fn(|context| match mailbox_rx.poll_recv(context) {
+                    Poll::Ready(Some(signal @ Signal::Message { .. })) => {
+                        if let Some(commits) = self.commits.as_mut() {
+                            match commits.poll_recv(context) {
+                                Poll::Ready(Some(change)) => {
+                                    self.deferred = Some(signal);
+                                    Poll::Ready(NextInput::Commit(change))
+                                }
+                                Poll::Ready(None) => {
+                                    self.commits = None;
+                                    Poll::Ready(NextInput::Signal(Some(signal)))
+                                }
+                                Poll::Pending => Poll::Ready(NextInput::Signal(Some(signal))),
+                            }
+                        } else {
+                            Poll::Ready(NextInput::Signal(Some(signal)))
+                        }
+                    }
+                    Poll::Ready(signal) => Poll::Ready(NextInput::Signal(signal)),
+                    Poll::Pending => match self.commits.as_mut() {
+                        Some(commits) => match commits.poll_recv(context) {
+                            Poll::Ready(change) => Poll::Ready(NextInput::Commit(change)),
+                            Poll::Pending => Poll::Pending,
+                        },
+                        None => Poll::Pending,
+                    },
+                })
+                .await;
+
+                match input {
+                    NextInput::Signal(signal) => return Ok(signal),
+                    NextInput::Commit(Some(change)) => self.publish(change),
+                    NextInput::Commit(None) => self.commits = None,
+                }
+            }
+        }
     }
 }
 
@@ -242,20 +451,6 @@ where
         Ok(self.pull(pull))
     }
 }
-impl<State, Change> Message<PublisherPublish<Change>> for Publisher<State, Change>
-where
-    State: Following<Change = Change> + Clone + Send + 'static,
-    Change: Clone + Send + 'static,
-{
-    type Reply = Result<Reached, Infallible>;
-    async fn handle(
-        &mut self,
-        change: PublisherPublish<Change>,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        Ok(self.publish(change.0))
-    }
-}
 impl<State, Change> Message<PublisherOpen> for Publisher<State, Change>
 where
     State: Following<Change = Change> + Clone + Send + 'static,
@@ -268,20 +463,6 @@ where
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self.open())
-    }
-}
-impl<State, Change> Message<PublisherRead> for Publisher<State, Change>
-where
-    State: Following<Change = Change> + Clone + Send + 'static,
-    Change: Clone + Send + 'static,
-{
-    type Reply = Result<State, Infallible>;
-    async fn handle(
-        &mut self,
-        _: PublisherRead,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        Ok(self.state())
     }
 }
 impl<State, Change> Message<PublisherResize> for Publisher<State, Change>

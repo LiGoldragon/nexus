@@ -20,7 +20,7 @@ mod situation;
 
 pub use configuration::{Configurable, ConfigurationState, ConfigurationTransitionError};
 pub use generated::{Capacity, CapacityRefusal, Publishing, Reached, Subscribable};
-pub use matrix::{Matrix, MatrixStart, Memorizable};
-pub use publisher::PullCount;
+pub use matrix::{Matrix, MatrixBinding, MatrixStart, Memorizable};
+pub use publisher::{CommitQueueCapacity, MailboxCapacity, PublisherCapability, PullCount};
 pub use relocation::{Relocated, Relocating, Relocation};
 pub use situation::{Bearing, Identifying, Situated, Situating, Situation, StoreIdentity};

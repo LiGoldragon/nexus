@@ -2,6 +2,8 @@
 
 use std::marker::PhantomData;
 
+use tokio::sync::oneshot;
+
 use kameo::{
     actor::{Actor, ActorRef, Spawn},
     reply::ReplyError,
@@ -11,8 +13,9 @@ use signal::Following;
 use crate::{
     Capacity, CapacityRefusal, Reached,
     publisher::{
-        Publisher, PublisherOpen, PublisherPublish, PublisherRead, PublisherResize, PublisherStart,
-        PullCount, ValidatedCapacity, checked_capacity,
+        CommitPort, CommitQueueCapacity, MailboxCapacity, Publisher, PublisherCapability,
+        PublisherOpen, PublisherResize, PublisherStart, PullCount, ValidatedCapacity,
+        checked_capacity,
     },
 };
 
@@ -34,6 +37,9 @@ pub struct MatrixStart<Record: Memorizable> {
     backend: Record::Backend,
     capacity: ValidatedCapacity,
     pull_count: PullCount,
+    commit_queue_capacity: CommitQueueCapacity,
+    mailbox_capacity: MailboxCapacity,
+    publisher_ready: Option<oneshot::Sender<PublisherCapability<Record, Record::Change>>>,
     record: PhantomData<fn() -> Record>,
 }
 
@@ -42,11 +48,16 @@ impl<Record: Memorizable> MatrixStart<Record> {
         backend: Record::Backend,
         capacity: Capacity,
         pull_count: PullCount,
+        commit_queue_capacity: CommitQueueCapacity,
+        mailbox_capacity: MailboxCapacity,
     ) -> Result<Self, CapacityRefusal> {
         Ok(Self {
             backend,
             capacity: checked_capacity(capacity)?,
             pull_count,
+            commit_queue_capacity,
+            mailbox_capacity,
+            publisher_ready: None,
             record: PhantomData,
         })
     }
@@ -56,27 +67,47 @@ impl<Record: Memorizable> MatrixStart<Record> {
 /// retained history, registrations, and all stream pulls.
 pub struct Matrix<Record: Memorizable> {
     backend: Record::Backend,
-    publisher: ActorRef<Publisher<Record, Record::Change>>,
+    // Retains the actual Publisher incarnation for Matrix lifetime.
+    _publisher: ActorRef<Publisher<Record, Record::Change>>,
+    // Matrix is the sole strong sender; Publisher owns only the receiver.
+    commits: CommitPort<Record::Change>,
+}
+
+/// Startup returns the durable owner and exactly one capability receiver. The
+/// receiver closes on startup refusal; a connection owner may clone the bound
+/// capability after receiving it.
+pub struct MatrixBinding<Record: Memorizable> {
+    actor: ActorRef<Matrix<Record>>,
+    publisher: oneshot::Receiver<PublisherCapability<Record, Record::Change>>,
+}
+impl<Record: Memorizable> MatrixBinding<Record> {
+    pub fn actor(&self) -> ActorRef<Matrix<Record>> {
+        self.actor.clone()
+    }
+    pub async fn publisher(
+        self,
+    ) -> Result<PublisherCapability<Record, Record::Change>, oneshot::error::RecvError> {
+        self.publisher.await
+    }
 }
 
 impl<Record: Memorizable> Matrix<Record> {
-    pub fn start(start: MatrixStart<Record>) -> ActorRef<Self> {
-        Self::spawn_in_thread(start)
+    pub fn start(mut start: MatrixStart<Record>) -> MatrixBinding<Record> {
+        let (ready, publisher) = oneshot::channel();
+        start.publisher_ready = Some(ready);
+        let actor = Self::spawn_in_thread(start);
+        MatrixBinding { actor, publisher }
     }
 
-    /// Commit once. The bounded Publisher tell applies ordered backpressure;
-    /// it never waits for subscribers. A failed tell is owner failure: this
+    /// Commit once. The bounded Publisher enqueue applies ordered backpressure
+    /// only until its dedicated FIFO accepts the change; it never waits for a
+    /// subscriber. A failed enqueue is owner failure: this
     /// Matrix drops the already-durable change and its supervisor must rebuild
     /// Publisher from a fresh Matrix load.
     pub async fn change(&mut self, change: &Record::Change) -> Result<Record, Record::Refusal> {
         let committed = Record::commit(&mut self.backend, change)?;
         let committed_change = Record::committed_change(committed.clone());
-        if self
-            .publisher
-            .tell(PublisherPublish(committed_change))
-            .await
-            .is_err()
-        {
+        if self.commits.enqueue(committed_change).await.is_err() {
             // The record is already durable. Publisher supervision observes the
             // stopped child and rebuilds from a fresh Matrix load; never commit
             // this change a second time.
@@ -84,25 +115,10 @@ impl<Record: Memorizable> Matrix<Record> {
         Ok(committed)
     }
 
-    pub async fn records(&self) -> Record {
-        self.publisher
-            .ask(PublisherRead)
-            .await
-            .expect("a stopped Publisher is a supervisor failure")
-    }
-
-    pub async fn open(&self) -> signal::Stream<Record, Record::Change> {
-        self.publisher
-            .ask(PublisherOpen)
-            .await
-            .expect("a stopped Publisher is a supervisor failure")
-    }
-
-    pub async fn resize(&mut self, capacity: Capacity) -> Result<Reached, CapacityRefusal> {
-        self.publisher
-            .ask(PublisherResize(capacity))
-            .await
-            .expect("a stopped Publisher is a supervisor failure")
+    /// Backend load is the authoritative durable read; a stopped Publisher
+    /// must never stand in for persistence or recovery truth.
+    pub fn records(&mut self) -> Result<Record, Record::Refusal> {
+        Record::load(&mut self.backend)
     }
 }
 
@@ -113,9 +129,21 @@ impl<Record: Memorizable> Actor for Matrix<Record> {
     async fn on_start(args: Self::Args, _actor_ref: ActorRef<Self>) -> Result<Self, Self::Error> {
         let mut backend = args.backend;
         let state = Record::load(&mut backend)?;
-        let publisher =
-            Publisher::start(PublisherStart::new(state, args.capacity, args.pull_count));
-        Ok(Self { backend, publisher })
+        let binding = Publisher::start(PublisherStart::new(
+            state,
+            args.capacity,
+            args.pull_count,
+            args.commit_queue_capacity,
+            args.mailbox_capacity,
+        ));
+        if let Some(ready) = args.publisher_ready {
+            let _ = ready.send(PublisherCapability::bound(binding.actor.clone()));
+        }
+        Ok(Self {
+            backend,
+            _publisher: binding.actor,
+            commits: binding.commits,
+        })
     }
 }
 
@@ -134,6 +162,7 @@ mod tests {
     };
     use std::task::Poll;
     use std::time::Duration;
+    use tokio::sync::Notify;
 
     use super::*;
 
@@ -160,6 +189,8 @@ mod tests {
     #[derive(Clone)]
     struct Backend {
         durable: Arc<AtomicU32>,
+        // Test-only: only this requested value blocks before persistence.
+        gate_value: Option<u32>,
         gate: Option<CommitGate>,
     }
 
@@ -187,9 +218,11 @@ mod tests {
             if change.key == 0 {
                 return Err(io::Error::other("refused"));
             }
-            if let Some(gate) = &backend.gate {
-                gate.entered.wait();
-                gate.release.wait();
+            if backend.gate_value == change.value {
+                if let Some(gate) = &backend.gate {
+                    gate.entered.wait();
+                    gate.release.wait();
+                }
             }
             let committed = Self {
                 key: change.key,
@@ -208,10 +241,13 @@ mod tests {
     }
 
     struct TestChange(Entry);
-    struct TestOpen;
-    struct TestResize(Capacity);
     struct TestRead;
     struct TestPublisher;
+
+    struct TestHoldPublisher {
+        entered: mpsc::SyncSender<()>,
+        release: Arc<Notify>,
+    }
 
     impl Message<TestChange> for Matrix<Entry> {
         type Reply = bool;
@@ -225,27 +261,19 @@ mod tests {
         }
     }
 
-    impl Message<TestOpen> for Matrix<Entry> {
-        type Reply = Result<signal::Stream<Entry, Entry>, std::convert::Infallible>;
+    impl Message<TestHoldPublisher> for Publisher<Entry, Entry> {
+        type Reply = Result<(), std::convert::Infallible>;
 
         async fn handle(
             &mut self,
-            _: TestOpen,
+            hold: TestHoldPublisher,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            Ok(self.open().await)
-        }
-    }
-
-    impl Message<TestResize> for Matrix<Entry> {
-        type Reply = bool;
-
-        async fn handle(
-            &mut self,
-            resize: TestResize,
-            _context: &mut Context<Self, Self::Reply>,
-        ) -> Self::Reply {
-            self.resize(resize.0).await.is_ok()
+            hold.entered
+                .send(())
+                .expect("test waits for publisher hold");
+            hold.release.notified().await;
+            Ok(())
         }
     }
 
@@ -257,7 +285,7 @@ mod tests {
             _: TestPublisher,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            self.publisher.clone()
+            self._publisher.clone()
         }
     }
 
@@ -269,7 +297,7 @@ mod tests {
             _: TestRead,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            Ok(self.records().await)
+            Ok(self.records().expect("test backend remains readable"))
         }
     }
 
@@ -305,26 +333,53 @@ mod tests {
         Entry { key, value }
     }
 
+    async fn matrix_with_queues(
+        backend: Backend,
+        capacity: i64,
+        pull_count: usize,
+        commit_queue: usize,
+        mailbox: usize,
+    ) -> (ActorRef<Matrix<Entry>>, PublisherCapability<Entry, Entry>) {
+        let pull_count = PullCount::new(
+            std::num::NonZeroUsize::new(pull_count).expect("test pull count is positive"),
+        );
+        let binding = Matrix::start(
+            MatrixStart::new(
+                backend,
+                Capacity(capacity),
+                pull_count,
+                CommitQueueCapacity::new(
+                    std::num::NonZeroUsize::new(commit_queue).expect("test commit queue"),
+                ),
+                MailboxCapacity::new(std::num::NonZeroUsize::new(mailbox).expect("test mailbox")),
+            )
+            .expect("test capacity is valid"),
+        );
+        let actor = binding.actor();
+        actor.wait_for_startup().await;
+        let capability = binding
+            .publisher()
+            .await
+            .expect("Publisher startup capability");
+        (actor, capability)
+    }
+
     async fn matrix_with(
         backend: Backend,
         capacity: i64,
         pull_count: usize,
-    ) -> ActorRef<Matrix<Entry>> {
-        let pull_count = PullCount::new(
-            std::num::NonZeroUsize::new(pull_count).expect("test pull count is positive"),
-        );
-        let actor = Matrix::start(
-            MatrixStart::new(backend, Capacity(capacity), pull_count)
-                .expect("test capacity is valid"),
-        );
-        actor.wait_for_startup().await;
-        actor
+    ) -> (ActorRef<Matrix<Entry>>, PublisherCapability<Entry, Entry>) {
+        matrix_with_queues(backend, capacity, pull_count, 1, 2).await
     }
 
-    async fn matrix(capacity: i64, pull_count: usize) -> ActorRef<Matrix<Entry>> {
+    async fn matrix(
+        capacity: i64,
+        pull_count: usize,
+    ) -> (ActorRef<Matrix<Entry>>, PublisherCapability<Entry, Entry>) {
         matrix_with(
             Backend {
                 durable: Arc::new(AtomicU32::new(1)),
+                gate_value: None,
                 gate: None,
             },
             capacity,
@@ -342,9 +397,19 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn startup_refusal_stops_the_unbound_owner() {
-        let actor = Matrix::<Refusing>::start(
-            MatrixStart::new((), Capacity(1), PullCount::ONE).expect("valid start"),
+        let binding = Matrix::<Refusing>::start(
+            MatrixStart::new(
+                (),
+                Capacity(1),
+                PullCount::ONE,
+                CommitQueueCapacity::new(
+                    std::num::NonZeroUsize::new(1).expect("test commit queue"),
+                ),
+                MailboxCapacity::new(std::num::NonZeroUsize::new(2).expect("test mailbox")),
+            )
+            .expect("valid start"),
         );
+        let actor = binding.actor();
         actor.wait_for_startup().await;
         actor.wait_for_shutdown().await;
         assert!(!actor.is_alive());
@@ -352,8 +417,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn commits_publish_the_exact_canonical_record_and_confirmed_removal() {
-        let actor = matrix(8, 2).await;
-        let mut stream = actor.ask(TestOpen).await.expect("open");
+        let (actor, capability) = matrix(8, 2).await;
+        let mut stream = capability.open().await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
 
         assert!(change(&actor, entry(1, Some(7))).await);
@@ -375,15 +440,16 @@ mod tests {
     async fn restart_loads_the_exact_durable_record() {
         let backend = Backend {
             durable: Arc::new(AtomicU32::new(1)),
+            gate_value: None,
             gate: None,
         };
-        let first = matrix_with(backend.clone(), 2, 1).await;
+        let (first, _) = matrix_with(backend.clone(), 2, 1).await;
         assert!(change(&first, entry(1, Some(9))).await);
         first.kill();
         drop(first);
 
-        let restarted = matrix_with(backend, 2, 1).await;
-        let mut stream = restarted.ask(TestOpen).await.expect("open");
+        let (restarted, capability) = matrix_with(backend, 2, 1).await;
+        let mut stream = capability.open().await.expect("open");
         assert_eq!(
             stream.next().await,
             Some(Frame::Opened(entry(1, Some(109))))
@@ -392,8 +458,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn refusal_does_not_adopt_or_publish_a_request() {
-        let actor = matrix(8, 1).await;
-        let mut stream = actor.ask(TestOpen).await.expect("open");
+        let (actor, capability) = matrix(8, 1).await;
+        let mut stream = capability.open().await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
 
         assert!(!change(&actor, entry(0, Some(99))).await);
@@ -407,8 +473,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn configured_single_change_pulls_preserve_each_retained_position() {
-        let actor = matrix(8, 1).await;
-        let mut stream = actor.ask(TestOpen).await.expect("open");
+        let (actor, capability) = matrix(8, 1).await;
+        let mut stream = capability.open().await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
         for value in 1..=3 {
             assert!(change(&actor, entry(1, Some(value))).await);
@@ -429,9 +495,10 @@ mod tests {
             entered: Arc::new(Barrier::new(2)),
             release: Arc::new(Barrier::new(2)),
         };
-        let actor = matrix_with(
+        let (actor, capability) = matrix_with(
             Backend {
                 durable: Arc::new(AtomicU32::new(1)),
+                gate_value: Some(5),
                 gate: Some(gate.clone()),
             },
             2,
@@ -439,7 +506,7 @@ mod tests {
         )
         .await;
         let publisher = actor.ask(TestPublisher).await.expect("publisher");
-        let mut stream = actor.ask(TestOpen).await.expect("open");
+        let mut stream = capability.open().await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
 
         let committing = {
@@ -463,10 +530,315 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn commit_fifo_precedes_flooded_pulls_while_matrix_is_blocked() {
+        // This is deliberately a provisional single-record fixture: f92z's
+        // generated atomic Vector<Change> transaction is not present yet.
+        let gate = CommitGate {
+            entered: Arc::new(Barrier::new(2)),
+            release: Arc::new(Barrier::new(2)),
+        };
+        // A one-slot ordinary mailbox makes three real cursor pulls a strict
+        // flood, while the commit FIFO remains a distinct one-slot queue.
+        let (actor, capability) = matrix_with_queues(
+            Backend {
+                durable: Arc::new(AtomicU32::new(1)),
+                gate_value: Some(2),
+                gate: Some(gate.clone()),
+            },
+            8,
+            1,
+            1,
+            1,
+        )
+        .await;
+        let publisher = actor.ask(TestPublisher).await.expect("publisher");
+
+        let mut caught_up = capability.open().await.expect("open caught-up cursor");
+        let mut retained = capability.open().await.expect("open retained cursor");
+        assert_eq!(
+            caught_up.next().await,
+            Some(Frame::Opened(entry(1, Some(0))))
+        );
+        assert_eq!(
+            retained.next().await,
+            Some(Frame::Opened(entry(1, Some(0))))
+        );
+        assert!(change(&actor, entry(1, Some(1))).await);
+        assert_eq!(
+            caught_up.next().await,
+            Some(Frame::Changed(entry(1, Some(101))))
+        );
+
+        let (commit_done_send, commit_done) = mpsc::sync_channel(1);
+        let committing = actor.clone();
+        tokio::spawn(async move {
+            commit_done_send
+                .send(change(&committing, entry(1, Some(2))).await)
+                .expect("test receives durable commit result");
+        });
+        gate.entered.wait();
+
+        // A lagging real Cursor still receives the already-retained first
+        // change while Matrix is synchronously blocked in its second backend
+        // commit. This is actor separation, not a generated-family claim.
+        let (retained_send, retained_done) = mpsc::sync_channel(1);
+        tokio::spawn(async move {
+            retained_send
+                .send(retained.next().await)
+                .expect("test receives retained cursor frame");
+        });
+        assert_eq!(
+            retained_done
+                .recv_timeout(OWNER_WATCHDOG)
+                .expect("retained cursor is served while Matrix blocks"),
+            Some(Frame::Changed(entry(1, Some(101))))
+        );
+
+        // Open talks to the bound Publisher capability directly, not through
+        // the blocked Matrix mailbox. Its state has the first durable change.
+        let (opened_send, opened_done) = mpsc::sync_channel(1);
+        let opening = capability.clone();
+        tokio::spawn(async move {
+            opened_send
+                .send(opening.open().await)
+                .expect("test receives direct open result");
+        });
+        let mut fresh = opened_done
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("direct Publisher open completes while Matrix blocks")
+            .expect("Publisher remains live");
+        assert_eq!(fresh.next().await, Some(Frame::Opened(entry(1, Some(101)))));
+        let mut third = capability.open().await.expect("open third cursor");
+        assert_eq!(third.next().await, Some(Frame::Opened(entry(1, Some(101)))));
+
+        // Hold Publisher in a real handler. A raw Pull is queued first for a
+        // deterministic priority oracle; the three streams below are all
+        // current at position one and then issue actual PublisherPull messages.
+        // With mailbox capacity one, at least two stream sends are pending.
+        let (hold_entered_send, hold_entered) = mpsc::sync_channel(1);
+        let (hold_done_send, hold_done) = mpsc::sync_channel(1);
+        let release_publisher = Arc::new(Notify::new());
+        let holding_publisher = publisher.clone();
+        let holding_release = release_publisher.clone();
+        tokio::spawn(async move {
+            hold_done_send
+                .send(
+                    holding_publisher
+                        .ask(TestHoldPublisher {
+                            entered: hold_entered_send,
+                            release: holding_release,
+                        })
+                        .await
+                        .is_ok(),
+                )
+                .expect("test receives Publisher hold conclusion");
+        });
+        hold_entered
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("Publisher hold handler starts");
+
+        // This first ordinary pull occupies the one-slot mailbox before the
+        // cursor flood. It must receive Changes(102), not Current: that is the
+        // direct ordering discriminator rather than an eventual-frame check.
+        let (raw_pending_send, raw_pending) = mpsc::sync_channel(1);
+        let (raw_done_send, raw_done) = mpsc::sync_channel(1);
+        let raw_publisher = publisher.clone();
+        tokio::spawn(async move {
+            let mut ask = Box::pin(
+                raw_publisher.ask(PublisherPull::after(Position(1), PullCount::ONE.get())),
+            );
+            let mut reported_pending = false;
+            let reply = poll_fn(|context| match ask.as_mut().poll(context) {
+                Poll::Pending => {
+                    if !reported_pending {
+                        reported_pending = true;
+                        raw_pending_send
+                            .send(())
+                            .expect("test observes queued raw pull");
+                    }
+                    Poll::Pending
+                }
+                Poll::Ready(reply) => Poll::Ready(reply),
+            })
+            .await;
+            raw_done_send
+                .send(reply)
+                .expect("test receives raw pull reply");
+        });
+        raw_pending
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("raw pull is pending behind Publisher hold");
+
+        let (caught_pending, caught_done) = pending_frame(caught_up);
+        let (fresh_pending, fresh_done) = pending_frame(fresh);
+        let (third_pending, third_done) = pending_frame(third);
+        caught_pending
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("first real cursor reaches Poll::Pending");
+        fresh_pending
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("second real cursor reaches Poll::Pending");
+        third_pending
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("third real cursor reaches Poll::Pending");
+
+        gate.release.wait();
+        // This return proves the second canonical record entered the dedicated
+        // FIFO while the Publisher ordinary mailbox remains occupied. An old
+        // Matrix->Publisher mailbox tell would still be stuck behind the pulls.
+        assert!(
+            commit_done
+                .recv_timeout(OWNER_WATCHDOG)
+                .expect("blocked Matrix commit returns after FIFO enqueue")
+        );
+        assert!(matches!(
+            hold_done.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+
+        release_publisher.notify_one();
+        assert!(
+            hold_done
+                .recv_timeout(OWNER_WATCHDOG)
+                .expect("Publisher hold finishes")
+        );
+        match raw_done
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("priority raw pull receives a reply")
+            .expect("Publisher remains live")
+        {
+            PullReply::Changes { through, changes } => {
+                assert_eq!(through, Position(2));
+                assert_eq!(changes, vec![entry(1, Some(102))]);
+            }
+            PullReply::Current | PullReply::Lagged { .. } => {
+                panic!("the dedicated commit FIFO did not beat the queued Pull")
+            }
+        }
+        for done in [caught_done, fresh_done, third_done] {
+            assert_eq!(
+                done.recv_timeout(OWNER_WATCHDOG)
+                    .expect("flooded real cursor receives priority commit"),
+                Some(Frame::Changed(entry(1, Some(102))))
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn all_waiting_commits_fold_before_one_waiting_pull_dispatches() {
+        // Provisional single-record coverage only: this does not assert f92z
+        // whole-transaction semantics, which require generated Vector<Change>.
+        let (actor, _) = matrix_with_queues(
+            Backend {
+                durable: Arc::new(AtomicU32::new(1)),
+                gate_value: None,
+                gate: None,
+            },
+            8,
+            2,
+            2,
+            1,
+        )
+        .await;
+        let publisher = actor.ask(TestPublisher).await.expect("publisher");
+
+        let (hold_entered_send, hold_entered) = mpsc::sync_channel(1);
+        let (hold_done_send, hold_done) = mpsc::sync_channel(1);
+        let release_publisher = Arc::new(Notify::new());
+        let holding_publisher = publisher.clone();
+        let holding_release = release_publisher.clone();
+        tokio::spawn(async move {
+            hold_done_send
+                .send(
+                    holding_publisher
+                        .ask(TestHoldPublisher {
+                            entered: hold_entered_send,
+                            release: holding_release,
+                        })
+                        .await
+                        .is_ok(),
+                )
+                .expect("test receives Publisher hold conclusion");
+        });
+        hold_entered
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("Publisher hold handler starts");
+
+        // This single pending raw Pull is the dispatch boundary. The two
+        // durable commits below must become one ordered reply batch, never a
+        // Current reply or a one-record batch followed by another dispatch.
+        let (pull_pending_send, pull_pending) = mpsc::sync_channel(1);
+        let (pull_done_send, pull_done) = mpsc::sync_channel(1);
+        let waiting_publisher = publisher.clone();
+        tokio::spawn(async move {
+            let mut ask = Box::pin(waiting_publisher.ask(PublisherPull::after(Position(0), 2)));
+            let mut reported_pending = false;
+            let reply = poll_fn(|context| match ask.as_mut().poll(context) {
+                Poll::Pending => {
+                    if !reported_pending {
+                        reported_pending = true;
+                        pull_pending_send
+                            .send(())
+                            .expect("test observes waiting raw pull");
+                    }
+                    Poll::Pending
+                }
+                Poll::Ready(reply) => Poll::Ready(reply),
+            })
+            .await;
+            pull_done_send
+                .send(reply)
+                .expect("test receives waiting raw pull reply");
+        });
+        pull_pending
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("one raw pull waits behind Publisher hold");
+
+        for value in [1, 2] {
+            let (committed_send, committed) = mpsc::sync_channel(1);
+            let committing = actor.clone();
+            tokio::spawn(async move {
+                committed_send
+                    .send(change(&committing, entry(1, Some(value))).await)
+                    .expect("test receives FIFO enqueue result");
+            });
+            assert!(
+                committed
+                    .recv_timeout(OWNER_WATCHDOG)
+                    .expect("Matrix returns after bounded FIFO enqueue")
+            );
+        }
+        assert!(matches!(
+            hold_done.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+
+        release_publisher.notify_one();
+        assert!(
+            hold_done
+                .recv_timeout(OWNER_WATCHDOG)
+                .expect("Publisher hold finishes")
+        );
+        match pull_done
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("waiting Pull receives its one reply")
+            .expect("Publisher remains live")
+        {
+            PullReply::Changes { through, changes } => {
+                assert_eq!(through, Position(2));
+                assert_eq!(changes, vec![entry(1, Some(101)), entry(1, Some(102))]);
+            }
+            PullReply::Current | PullReply::Lagged { .. } => {
+                panic!("a Pull dispatched before all queued commits folded")
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn slow_reader_lags_without_delaying_a_prompt_reader() {
-        let actor = matrix(2, 1).await;
-        let mut slow = actor.ask(TestOpen).await.expect("open slow");
-        let mut prompt = actor.ask(TestOpen).await.expect("open prompt");
+        let (actor, capability) = matrix(2, 1).await;
+        let mut slow = capability.open().await.expect("open slow");
+        let mut prompt = capability.open().await.expect("open prompt");
         assert_eq!(prompt.next().await, Some(Frame::Opened(entry(1, Some(0)))));
 
         for value in 1..=100 {
@@ -482,14 +854,20 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn growth_preserves_retained_backlog_and_shrink_repairs_it() {
-        let actor = matrix(2, 2).await;
-        let mut carried = actor.ask(TestOpen).await.expect("open carried");
-        let mut behind = actor.ask(TestOpen).await.expect("open behind");
+        let (actor, capability) = matrix(2, 2).await;
+        let mut carried = capability.open().await.expect("open carried");
+        let mut behind = capability.open().await.expect("open behind");
         assert_eq!(carried.next().await, Some(Frame::Opened(entry(1, Some(0)))));
         for value in 1..=2 {
             assert!(change(&actor, entry(1, Some(value))).await);
         }
-        assert!(actor.ask(TestResize(Capacity(8))).await.expect("resize"));
+        assert!(
+            capability
+                .resize(Capacity(8))
+                .await
+                .expect("resize")
+                .is_ok()
+        );
         for value in 3..=8 {
             assert!(change(&actor, entry(1, Some(value))).await);
         }
@@ -502,7 +880,13 @@ mod tests {
             Some(Frame::Changed(entry(1, Some(102))))
         );
 
-        assert!(actor.ask(TestResize(Capacity(2))).await.expect("resize"));
+        assert!(
+            capability
+                .resize(Capacity(2))
+                .await
+                .expect("resize")
+                .is_ok()
+        );
         assert_eq!(behind.next().await, Some(Frame::Opened(entry(1, Some(0)))));
         assert_eq!(
             behind.next().await,
@@ -556,9 +940,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn stopped_publisher_closes_a_pending_stream() {
-        let actor = matrix(2, 1).await;
+        let (actor, capability) = matrix(2, 1).await;
         let publisher = actor.ask(TestPublisher).await.expect("publisher");
-        let mut stream = publisher.ask(PublisherOpen).await.expect("open");
+        let mut stream = capability.open().await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
         let (pending, finished) = pending_frame(stream);
         pending
@@ -580,8 +964,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn dropped_matrix_releases_its_publisher_and_pending_stream() {
-        let actor = matrix(2, 1).await;
-        let mut stream = actor.ask(TestOpen).await.expect("open");
+        let (actor, capability) = matrix(2, 1).await;
+        let mut stream = capability.open().await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
         let (pending, finished) = pending_frame(stream);
         pending
