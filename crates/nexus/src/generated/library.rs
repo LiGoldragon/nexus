@@ -35,10 +35,10 @@ pub trait Publishing {
     ) -> std::result::Result<Self, CapacityRefusal>
     where
         Self: Sized;
-    fn publish(&self, input: Self::Change) -> Reached;
+    fn publish(&mut self, input: Self::Change) -> Reached;
     fn resize(
         &mut self,
         input: Capacity,
     ) -> std::result::Result<Reached, CapacityRefusal>;
-    fn open(&self) -> signal::Stream<Self::State, Self::Change>;
+    fn open(&mut self) -> signal::Stream<Self::State, Self::Change>;
 }
