@@ -249,56 +249,84 @@ mod tests {
         }
     }
 
-    struct Change(Entry);
-    struct Open;
-    struct Resize(Capacity);
-    struct Read;
+    struct TestChange(Entry);
+    struct TestOpen;
+    struct TestResize(Capacity);
+    struct TestRead;
 
-    impl Message<Change> for Matrix<Entry> {
+    impl Message<TestChange> for Matrix<Entry> {
         type Reply = bool;
 
         async fn handle(
             &mut self,
-            change: Change,
+            change: TestChange,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
             self.change(&change.0).is_ok()
         }
     }
 
-    impl Message<Open> for Matrix<Entry> {
+    impl Message<TestOpen> for Matrix<Entry> {
         type Reply = signal::Stream<Entry, Entry>;
 
         async fn handle(
             &mut self,
-            _: Open,
+            _: TestOpen,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
             self.open()
         }
     }
 
-    impl Message<Resize> for Matrix<Entry> {
+    impl Message<TestResize> for Matrix<Entry> {
         type Reply = bool;
 
         async fn handle(
             &mut self,
-            resize: Resize,
+            resize: TestResize,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
             self.resize(resize.0).is_ok()
         }
     }
 
-    impl Message<Read> for Matrix<Entry> {
+    impl Message<TestRead> for Matrix<Entry> {
         type Reply = Entry;
 
         async fn handle(
             &mut self,
-            _: Read,
+            _: TestRead,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
             self.records()
+        }
+    }
+
+    #[derive(Clone)]
+    struct Refusing;
+
+    impl Following for Refusing {
+        type Change = Self;
+
+        fn after(_: Self, change: Self::Change) -> Self {
+            change
+        }
+    }
+
+    impl Memorizable for Refusing {
+        type Backend = ();
+        type Refusal = io::Error;
+
+        fn load(_: &mut Self::Backend) -> Result<Self, Self::Refusal> {
+            Err(io::Error::other("load refusal"))
+        }
+
+        fn commit(_: &mut Self::Backend, _: &Self::Change) -> Result<Self, Self::Refusal> {
+            unreachable!("a refused Matrix never accepts messages")
+        }
+
+        fn committed_change(record: Self) -> Self::Change {
+            record
         }
     }
 
@@ -334,13 +362,25 @@ mod tests {
     }
 
     async fn change(actor: &ActorRef<Matrix<Entry>>, requested: Entry) -> bool {
-        actor.ask(Change(requested)).await.expect("Matrix is live")
+        actor
+            .ask(TestChange(requested))
+            .await
+            .expect("Matrix is live")
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn startup_refusal_stops_the_unbound_owner() {
+        let actor = Matrix::<Refusing>::start(
+            MatrixStart::new((), Capacity(1), PullCount::ONE).expect("valid start"),
+        );
+        actor.wait_for_startup().await;
+        assert!(!actor.is_alive());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn commits_publish_the_exact_canonical_record_and_confirmed_removal() {
         let actor = matrix(8, 2).await;
-        let mut stream = actor.ask(Open).await.expect("open");
+        let mut stream = actor.ask(TestOpen).await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
 
         assert!(change(&actor, entry(1, Some(7))).await);
@@ -348,11 +388,14 @@ mod tests {
             stream.next().await,
             Some(Frame::Changed(entry(1, Some(107))))
         );
-        assert_eq!(actor.ask(Read).await.expect("read"), entry(1, Some(107)));
+        assert_eq!(
+            actor.ask(TestRead).await.expect("read"),
+            entry(1, Some(107))
+        );
 
         assert!(change(&actor, entry(1, None)).await);
         assert_eq!(stream.next().await, Some(Frame::Changed(entry(1, None))));
-        assert_eq!(actor.ask(Read).await.expect("read"), entry(1, None));
+        assert_eq!(actor.ask(TestRead).await.expect("read"), entry(1, None));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -376,11 +419,11 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn refusal_does_not_adopt_or_publish_a_request() {
         let actor = matrix(8, 1).await;
-        let mut stream = actor.ask(Open).await.expect("open");
+        let mut stream = actor.ask(TestOpen).await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
 
         assert!(!change(&actor, entry(0, Some(99))).await);
-        assert_eq!(actor.ask(Read).await.expect("read"), entry(1, Some(0)));
+        assert_eq!(actor.ask(TestRead).await.expect("read"), entry(1, Some(0)));
         assert!(
             tokio::time::timeout(Duration::from_millis(20), stream.next())
                 .await
@@ -391,8 +434,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn slow_reader_lags_without_delaying_a_prompt_reader() {
         let actor = matrix(2, 1).await;
-        let mut slow = actor.ask(Open).await.expect("open slow");
-        let mut prompt = actor.ask(Open).await.expect("open prompt");
+        let mut slow = actor.ask(TestOpen).await.expect("open slow");
+        let mut prompt = actor.ask(TestOpen).await.expect("open prompt");
         assert_eq!(prompt.next().await, Some(Frame::Opened(entry(1, Some(0)))));
 
         for value in 1..=100 {
@@ -409,13 +452,13 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn growth_preserves_retained_backlog_and_shrink_repairs_it() {
         let actor = matrix(2, 2).await;
-        let mut carried = actor.ask(Open).await.expect("open carried");
-        let mut behind = actor.ask(Open).await.expect("open behind");
+        let mut carried = actor.ask(TestOpen).await.expect("open carried");
+        let mut behind = actor.ask(TestOpen).await.expect("open behind");
         assert_eq!(carried.next().await, Some(Frame::Opened(entry(1, Some(0)))));
         for value in 1..=2 {
             assert!(change(&actor, entry(1, Some(value))).await);
         }
-        assert!(actor.ask(Resize(Capacity(8))).await.expect("resize"));
+        assert!(actor.ask(TestResize(Capacity(8))).await.expect("resize"));
         for value in 3..=8 {
             assert!(change(&actor, entry(1, Some(value))).await);
         }
@@ -428,7 +471,7 @@ mod tests {
             Some(Frame::Changed(entry(1, Some(102))))
         );
 
-        assert!(actor.ask(Resize(Capacity(2))).await.expect("resize"));
+        assert!(actor.ask(TestResize(Capacity(2))).await.expect("resize"));
         assert_eq!(behind.next().await, Some(Frame::Opened(entry(1, Some(0)))));
         assert_eq!(
             behind.next().await,
@@ -439,7 +482,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn stream_only_holds_a_weak_owner_port() {
         let actor = matrix(2, 1).await;
-        let mut stream = actor.ask(Open).await.expect("open");
+        let mut stream = actor.ask(TestOpen).await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
         let pending = tokio::spawn(async move { stream.next().await });
         for _ in 0..4 {
