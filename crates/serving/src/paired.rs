@@ -12,6 +12,7 @@ use shared_translator::{Caller, PeerIdentity, UserId};
 /// the owner-only pair socket.
 pub struct PairedPeer {
     owner: UserId,
+    live: LivePeer,
 }
 
 pub trait PeerMatching: Sized {
@@ -29,14 +30,15 @@ pub trait PeerMatching: Sized {
 
 impl PeerMatching for PairedPeer {
     fn capture(identity: PeerIdentity) -> std::io::Result<Self> {
-        LivePeer::capture(identity.clone())?;
+        let live = LivePeer::capture(identity.clone())?;
         Ok(Self {
             owner: identity.user_id,
+            live,
         })
     }
 
     fn matches(&self, caller: &Caller) -> bool {
-        self.owner == caller.user_id
+        self.owner == caller.user_id && self.live.is_live()
     }
 
     fn require_peer(&self, stream: &UnixStream) -> std::io::Result<()> {
