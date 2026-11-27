@@ -278,8 +278,7 @@ dependencies = [
 [[package]]
 name = "kameo"
 version = "0.22.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7cbab7323ed30490812f43ef6416a9e21bb150e9633e451ed124ca276b1ca82a"
+source = "git+file:///home/li/Code/kameo-thread-actor-id-d9e1fd?rev=0ff914facd2dfcf791e0b50e96183e196f37081d#0ff914facd2dfcf791e0b50e96183e196f37081d"
 dependencies = [
  "downcast-rs",
  "dyn-clone",
