@@ -69,17 +69,14 @@ impl<Record: Memorizable> Matrix<Record> {
     /// it never waits for subscribers. A failed tell is owner failure: this
     /// Matrix drops the already-durable change and its supervisor must rebuild
     /// Publisher from a fresh Matrix load.
-    pub async fn change(&mut self, change: &Record::Change) -> Result<Reached, Record::Refusal> {
-        let record = Record::commit(&mut self.backend, change)?;
-        let committed_change = Record::committed_change(record);
-        match self
+    pub async fn change(&mut self, change: &Record::Change) -> Result<Record, Record::Refusal> {
+        let committed = Record::commit(&mut self.backend, change)?;
+        let committed_change = Record::committed_change(committed.clone());
+        let _ = self
             .publisher
             .tell(PublisherPublish(committed_change))
-            .await
-        {
-            Ok(()) => Ok(Reached(0)),
-            Err(_) => Ok(Reached(0)),
-        }
+            .await;
+        Ok(committed)
     }
 
     pub async fn records(&self) -> Record {
