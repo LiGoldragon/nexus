@@ -16,7 +16,7 @@ datom = ["dep:datom-codec", "dep:protos"]
 [dependencies]
 datom-codec = { git = "https://github.com/LiGoldragon/datom-codec", rev = "09a0526", optional = true }
 futures-util = { version = "0.3.34", default-features = false }
-kameo = { version = "=0.22.2", git = "file:///home/li/Code/kameo-thread-actor-id-d9e1fd", rev = "0ff914facd2dfcf791e0b50e96183e196f37081d" }
+kameo = { version = "=0.22.2", git = "https://github.com/LiGoldragon/kameo.git", rev = "0ff914facd2dfcf791e0b50e96183e196f37081d" }
 protos = { git = "https://github.com/LiGoldragon/protos", rev = "c93b598", optional = true }
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
 signal = { git = "https://github.com/LiGoldragon/signal", rev = "4f5cbb9" }
