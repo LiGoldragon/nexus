@@ -2,11 +2,12 @@ Library
 []
 [ Record.Integer
   Key.Integer
-  Family.{ Record }
+  Family.String
   Changed.[ Replaced.Record Removed.Key ]
   Read.[ ByType ByKey.Key ]
-  Watch.[]
+  Watch.{}
   Refusal.[ Unavailable ]
-  Answer.[ Succeeded Failed.Refusal Records.Family ] ]
+  ChangeAnswer.[ Succeeded Failed.Refusal ]
+  Records.Family ]
 []
 []

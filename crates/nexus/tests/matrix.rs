@@ -1,41 +1,40 @@
-//! A downstream generated record family binds its distinct messages directly
-//! to Nexus's generic Matrix. `fixtures/generated/matrix.rs` is deliberately
-//! absent until the pinned Ethos fixture generation gate materializes it.
+//! A generated, test-only record family binds its distinct messages directly
+//! to Matrix. The committed generated fixture is a prerequisite at the path
+//! below; it must be emitted by the pinned Ethos check, never handwritten.
 
 #[path = "fixtures/generated/matrix.rs"]
 mod generated;
 
-use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::fs;
+use std::path::PathBuf;
 
 use futures_util::{FutureExt, StreamExt};
-use generated::{Answer, Changed, Family, Read, Record, Refusal, Watch};
+use generated::{ChangeAnswer, Changed, Family, Key, Read, Record, Records, Refusal, Watch};
 use kameo::actor::Spawn;
 use kameo::message::{Context, Message};
 use nexus::{Capacity, Matrix, MatrixStart, Memorizable};
 use signal::{Following, Frame};
 
-#[derive(Clone)]
-struct Durable {
-    standing: Arc<Mutex<Family>>,
-    committed: Arc<Mutex<Vec<Changed>>>,
-    refuse: Arc<Mutex<bool>>,
+struct Durable(PathBuf);
+
+fn decode(Family(text): Family) -> Option<(Key, Record)> {
+    let (key, record) = text.split_once(':')?;
+    Some((Key(key.parse().ok()?), Record(record.parse().ok()?)))
 }
 
-impl fmt::Display for Refusal {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{self:?}")
-    }
+fn encode(key: Key, record: Record) -> Family {
+    Family(format!("{}:{}", key.0, record.0))
 }
-
-impl std::error::Error for Refusal {}
 
 impl Following for Family {
     type Change = Changed;
 
     fn after(state: Self, change: Self::Change) -> Self {
         match change {
-            Changed::Replaced(record) => Family { record },
+            Changed::Replaced(record) => encode(Key(record.0), record),
+            Changed::Removed(key) if decode(state.clone()).is_some_and(|(current, _)| current == key) => {
+                Family(String::new())
+            }
             Changed::Removed(_) => state,
         }
     }
@@ -46,46 +45,39 @@ impl Memorizable for Family {
     type Refusal = Refusal;
 
     async fn load(backend: &mut Self::Backend) -> Result<Self, Self::Refusal> {
-        Ok(backend.standing.lock().expect("fixture store").clone())
+        fs::read_to_string(&backend.0).map(Family).map_err(|_| Refusal::Unavailable)
     }
 
-    async fn commit(
-        backend: &mut Self::Backend,
-        change: Self::Change,
-    ) -> Result<(), Self::Refusal> {
-        if *backend.refuse.lock().expect("fixture refusal") {
+    async fn commit(backend: &mut Self::Backend, change: Self::Change) -> Result<(), Self::Refusal> {
+        if matches!(change, Changed::Replaced(Record(-1))) {
             return Err(Refusal::Unavailable);
         }
-        let next = Family::after(
-            backend.standing.lock().expect("fixture store").clone(),
-            change.clone(),
-        );
-        *backend.standing.lock().expect("fixture store") = next;
-        backend.committed.lock().expect("fixture commits").push(change);
-        Ok(())
+        let standing = Self::load(backend).await?;
+        fs::write(&backend.0, Family::after(standing, change).0).map_err(|_| Refusal::Unavailable)
     }
 }
 
 impl Message<Changed> for Matrix<Family> {
-    type Reply = Answer;
+    type Reply = ChangeAnswer;
 
-    async fn handle(
-        &mut self,
-        changed: Changed,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
+    async fn handle(&mut self, changed: Changed, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
         match self.change(changed).await {
-            Ok(()) => Answer::Succeeded,
-            Err(refusal) => Answer::Failed(refusal),
+            Ok(()) => ChangeAnswer::Succeeded,
+            Err(refusal) => ChangeAnswer::Failed(refusal),
         }
     }
 }
 
 impl Message<Read> for Matrix<Family> {
-    type Reply = Answer;
+    type Reply = Records;
 
-    async fn handle(&mut self, _: Read, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
-        Answer::Records(self.records())
+    async fn handle(&mut self, read: Read, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
+        let records = self.records();
+        match read {
+            Read::ByType => Records(records),
+            Read::ByKey(key) if decode(records.clone()).is_some_and(|(current, _)| current == key) => Records(records),
+            Read::ByKey(_) => Records(Family(String::new())),
+        }
     }
 }
 
@@ -97,58 +89,38 @@ impl Message<Watch> for Matrix<Family> {
     }
 }
 
-fn backend(record: i64) -> Durable {
-    Durable {
-        standing: Arc::new(Mutex::new(Family {
-            record: Record(record),
-        })),
-        committed: Arc::new(Mutex::new(Vec::new())),
-        refuse: Arc::new(Mutex::new(false)),
-    }
+fn open(path: PathBuf) -> MatrixStart<Family> {
+    MatrixStart::new(Durable(path), Capacity(2)).expect("valid capacity")
 }
 
 #[tokio::test]
-async fn generated_change_commits_then_publishes_once_and_read_owns_records() {
-    let durable = backend(1);
-    let commits = Arc::clone(&durable.committed);
-    let actor = Matrix::<Family>::spawn(
-        MatrixStart::new(durable, Capacity(2)).expect("valid capacity"),
-    );
-    let mut stream = actor.ask(Watch).send().await.expect("watch reply");
-    assert_eq!(stream.next().await, Some(Frame::Opened(Family { record: Record(1) })));
-
-    assert_eq!(
-        actor.ask(Changed::Replaced(Record(2))).send().await,
-        Ok(Answer::Succeeded)
-    );
+async fn generated_change_commits_before_one_publication_and_read_is_typed() {
+    let file = tempfile::NamedTempFile::new().expect("durable file");
+    fs::write(file.path(), "1:1").expect("initial durable record");
+    let actor = Matrix::<Family>::spawn(open(file.path().to_owned()));
+    let mut stream = actor.ask(Watch {}).send().await.expect("watch reply");
+    assert_eq!(stream.next().await, Some(Frame::Opened(encode(Key(1), Record(1)))));
+    assert_eq!(actor.ask(Changed::Replaced(Record(2))).send().await, Ok(ChangeAnswer::Succeeded));
     assert_eq!(stream.next().await, Some(Frame::Changed(Changed::Replaced(Record(2)))));
-    assert_eq!(commits.lock().expect("fixture commits").as_slice(), [Changed::Replaced(Record(2))]);
-    assert_eq!(actor.ask(Read::ByType).send().await, Ok(Answer::Records(Family { record: Record(2) })));
+    assert_eq!(actor.ask(Read::ByKey(Key(2))).send().await, Ok(Records(encode(Key(2), Record(2)))));
+    assert_eq!(actor.ask(Read::ByKey(Key(1))).send().await, Ok(Records(Family(String::new()))));
 }
 
 #[tokio::test]
-async fn generated_failure_never_publishes_and_restart_loads_the_durable_record() {
-    let durable = backend(1);
-    let stored = Arc::clone(&durable.standing);
-    let refusal = Arc::clone(&durable.refuse);
-    let actor = Matrix::<Family>::spawn(
-        MatrixStart::new(durable, Capacity(2)).expect("valid capacity"),
-    );
-    let mut stream = actor.ask(Watch).send().await.expect("watch reply");
+async fn durable_failure_does_not_publish_and_restart_loads_last_success() {
+    let file = tempfile::NamedTempFile::new().expect("durable file");
+    fs::write(file.path(), "1:1").expect("initial durable record");
+    let actor = Matrix::<Family>::spawn(open(file.path().to_owned()));
+    let mut stream = actor.ask(Watch {}).send().await.expect("watch reply");
     let _ = stream.next().await;
-    *refusal.lock().expect("fixture refusal") = true;
-    assert_eq!(actor.ask(Changed::Replaced(Record(2))).send().await, Ok(Answer::Failed(Refusal::Unavailable)));
-    assert!(stream.next().now_or_never().is_none(), "a refusal has no publication");
-    assert_eq!(actor.ask(Read::ByType).send().await, Ok(Answer::Records(Family { record: Record(1) })));
+    assert_eq!(actor.ask(Changed::Replaced(Record(2))).send().await, Ok(ChangeAnswer::Succeeded));
+    let _ = stream.next().await;
+    assert_eq!(actor.ask(Changed::Replaced(Record(-1))).send().await, Ok(ChangeAnswer::Failed(Refusal::Unavailable)));
+    assert!(stream.next().now_or_never().is_none(), "a durable refusal is never published");
+    assert_eq!(fs::read_to_string(file.path()).expect("durable bytes"), "2:2");
+    actor.stop_gracefully().await.expect("actor stops");
+    actor.wait_for_shutdown().await;
 
-    *refusal.lock().expect("fixture refusal") = false;
-    *stored.lock().expect("fixture store") = Family { record: Record(3) };
-    let restarted = Matrix::<Family>::spawn(
-        MatrixStart::new(
-            Durable { standing: stored, committed: Arc::new(Mutex::new(Vec::new())), refuse: refusal },
-            Capacity(2),
-        )
-        .expect("valid capacity"),
-    );
-    assert_eq!(restarted.ask(Read::ByType).send().await, Ok(Answer::Records(Family { record: Record(3) })));
+    let reopened = Matrix::<Family>::spawn(open(file.path().to_owned()));
+    assert_eq!(reopened.ask(Read::ByType).send().await, Ok(Records(encode(Key(2), Record(2)))));
 }
