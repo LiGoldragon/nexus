@@ -161,34 +161,39 @@ mod tests {
     #[test]
     fn sync_and_async_read_the_same_fragmented_signal_frame() {
         let (mut sync_writer, async_reader) = StdUnixStream::pair().expect("socket pair");
-        let mut async_reader = asynchronous(async_reader);
         let body = FrameBody::from(b"shared-frame".to_vec());
         sync_writer
             .write_all(&12_u32.to_be_bytes())
             .expect("prefix");
         sync_writer.write_all(b"shared-").expect("first fragment");
         sync_writer.write_all(b"frame").expect("second fragment");
-        assert_eq!(
-            runtime()
-                .block_on(async_reader.read_frame_or_end(FrameCapacity::from(64)))
-                .expect("async frame"),
-            Some(body)
-        );
+        runtime().block_on(async {
+            let mut async_reader = asynchronous(async_reader);
+            assert_eq!(
+                async_reader
+                    .read_frame_or_end(FrameCapacity::from(64))
+                    .await
+                    .expect("async frame"),
+                Some(body)
+            );
+        });
     }
 
     #[test]
     fn async_and_sync_write_the_same_signal_frame() {
         let (sync_reader, async_writer) = StdUnixStream::pair().expect("socket pair");
-        let mut async_writer = asynchronous(async_writer);
         let body = FrameBody::from(b"same-wire".to_vec());
-        runtime()
-            .block_on(AsyncFrameWriting::write_frame(
+        runtime().block_on(async {
+            let mut async_writer = asynchronous(async_writer);
+            AsyncFrameWriting::write_frame(
                 &mut async_writer,
                 &body,
                 std::time::Duration::from_secs(1),
                 FrameCapacity::from(64),
-            ))
+            )
+            .await
             .expect("async write");
+        });
         let mut sync_reader = sync_reader;
         assert_eq!(
             sync_reader
@@ -201,16 +206,20 @@ mod tests {
     #[test]
     fn async_refuses_a_sync_malformed_length_before_its_body() {
         let (mut sync_writer, async_reader) = StdUnixStream::pair().expect("socket pair");
-        let mut async_reader = asynchronous(async_reader);
         sync_writer
             .write_all(&65_u32.to_be_bytes())
             .expect("prefix");
-        assert!(matches!(
-            runtime().block_on(async_reader.read_frame_or_end(FrameCapacity::from(64))),
-            Err(FrameError::BodyTooLarge {
-                found: 65,
-                capacity: 64
-            })
-        ));
+        runtime().block_on(async {
+            let mut async_reader = asynchronous(async_reader);
+            assert!(matches!(
+                async_reader
+                    .read_frame_or_end(FrameCapacity::from(64))
+                    .await,
+                Err(FrameError::BodyTooLarge {
+                    found: 65,
+                    capacity: 64
+                })
+            ));
+        });
     }
 }

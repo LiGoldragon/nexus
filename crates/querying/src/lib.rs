@@ -555,6 +555,7 @@ mod tests {
         let (next_read_pending, pending) = std::sync::mpsc::sync_channel(1);
         let (stop, stopped) = std::sync::mpsc::sync_channel(1);
         let (joined, owner_joined) = std::sync::mpsc::sync_channel(1);
+        let owner_path = path.clone();
         let owner = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_io()
@@ -562,7 +563,7 @@ mod tests {
                 .build()
                 .expect("runtime");
             runtime.block_on(async move {
-                let stream = tokio::net::UnixStream::connect(&path)
+                let stream = tokio::net::UnixStream::connect(&owner_path)
                     .await
                     .expect("connect Nexus");
                 let connection = AsyncQueryingConnection::<Subscription, Reply>::greeted(

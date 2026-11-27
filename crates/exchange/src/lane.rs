@@ -378,27 +378,31 @@ mod tests {
             payload: b"Changed.7".to_vec(),
         };
         let (mut sync_writer, async_reader) = StdUnixStream::pair().expect("socket pair");
-        let mut async_reader = asynchronous(async_reader);
         sync_writer
             .write_lane_frame(&expected, 128)
             .expect("sync write");
-        assert_eq!(
-            runtime()
-                .block_on(AsyncLaneReading::read_lane_frame(&mut async_reader, 128))
-                .expect("async read"),
-            expected
-        );
+        runtime().block_on(async {
+            let mut async_reader = asynchronous(async_reader);
+            assert_eq!(
+                AsyncLaneReading::read_lane_frame(&mut async_reader, 128)
+                    .await
+                    .expect("async read"),
+                expected
+            );
+        });
 
         let (mut sync_reader, async_writer) = StdUnixStream::pair().expect("socket pair");
-        let mut async_writer = asynchronous(async_writer);
-        runtime()
-            .block_on(AsyncLaneWriting::write_lane_frame(
+        runtime().block_on(async {
+            let mut async_writer = asynchronous(async_writer);
+            AsyncLaneWriting::write_lane_frame(
                 &mut async_writer,
                 &expected,
                 Duration::from_secs(1),
                 128,
-            ))
+            )
+            .await
             .expect("async write");
+        });
         assert_eq!(
             sync_reader.read_lane_frame(128).expect("sync read"),
             expected
@@ -408,14 +412,16 @@ mod tests {
     #[test]
     fn async_lane_refuses_a_sync_unknown_lane_from_its_fragmented_body() {
         let (mut sync_writer, async_reader) = StdUnixStream::pair().expect("socket pair");
-        let mut async_reader = asynchronous(async_reader);
         sync_writer.write_all(&2_u32.to_be_bytes()).expect("prefix");
         sync_writer.write_all(&[9]).expect("lane fragment");
         sync_writer.write_all(&[0]).expect("kind fragment");
-        assert!(matches!(
-            runtime().block_on(AsyncLaneReading::read_lane_frame(&mut async_reader, 128)),
-            Err(TransportError::UnknownLane(9))
-        ));
+        runtime().block_on(async {
+            let mut async_reader = asynchronous(async_reader);
+            assert!(matches!(
+                AsyncLaneReading::read_lane_frame(&mut async_reader, 128).await,
+                Err(TransportError::UnknownLane(9))
+            ));
+        });
     }
 
     #[test]
