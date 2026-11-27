@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 mod admission;
+mod async_exchange;
 mod exchange;
 mod framing;
 #[rustfmt::skip]
@@ -28,6 +29,9 @@ mod naming;
 mod paths;
 
 pub use admission::ValidAdmission;
+pub use async_exchange::{
+    AsyncEndingFrameReading, AsyncFrameWriting, AsyncIdleFrameReading, AsyncValueWriting,
+};
 pub use exchange::{
     EndingFrameReading, ExchangeError, IdleFrameReading, ValueRestoring, ValueWriting,
 };

@@ -7,6 +7,7 @@
 //! The Nexus sends the translator each external effect on the emission lane,
 //! a Signal value, and reads its outcome back on it.
 
+use std::future::Future;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -81,6 +82,15 @@ impl From<shared_translator::unix::Error> for TransportError {
     }
 }
 
+impl From<signal::FrameError> for TransportError {
+    fn from(error: signal::FrameError) -> Self {
+        match error {
+            signal::FrameError::Io(error) => Self::Io(error),
+            signal::FrameError::BodyTooLarge { .. } => Self::TooLarge,
+        }
+    }
+}
+
 /// A write that failed partway, with the bytes it had submitted.
 #[derive(Debug)]
 pub struct IncompleteSubmission {
@@ -93,6 +103,28 @@ pub trait LaneReading {
     /// Reads one lane frame, refusing one larger than `admission_limit` before
     /// its body, an unknown lane or kind, and text that is not UTF-8.
     fn read_lane_frame(&mut self, admission_limit: usize) -> Result<Frame, TransportError>;
+}
+
+/// Async reading of the same lane frames as [`LaneReading`].
+pub trait AsyncLaneReading {
+    fn read_lane_frame(
+        &mut self,
+        admission_limit: usize,
+    ) -> impl Future<Output = Result<Frame, TransportError>> + Send;
+}
+
+impl AsyncLaneReading for tokio::net::UnixStream {
+    async fn read_lane_frame(&mut self, admission_limit: usize) -> Result<Frame, TransportError> {
+        validate_limit(admission_limit)?;
+        let body = crate::AsyncEndingFrameReading::read_frame_or_end(
+            self,
+            signal::FrameCapacity::from(admission_limit),
+        )
+        .await
+        .map_err(TransportError::from)?
+        .ok_or(TransportError::InvalidLength)?;
+        checked_body(Vec::from(body))
+    }
 }
 
 impl<R: Read> LaneReading for R {
@@ -150,6 +182,38 @@ pub trait LaneWriting {
     ) -> Result<(), IncompleteSubmission>;
 }
 
+/// Async writing of the same lane frames as [`LaneWriting`].
+pub trait AsyncLaneWriting {
+    fn write_lane_frame(
+        &mut self,
+        frame: &Frame,
+        timeout: Duration,
+        admission_limit: usize,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send;
+}
+
+impl AsyncLaneWriting for tokio::net::UnixStream {
+    async fn write_lane_frame(
+        &mut self,
+        frame: &Frame,
+        timeout: Duration,
+        admission_limit: usize,
+    ) -> Result<(), TransportError> {
+        validate_limit(admission_limit)?;
+        if matches!(frame.lane, Lane::PublicText | Lane::MetaText) {
+            frame.text()?;
+        }
+        crate::AsyncFrameWriting::write_frame(
+            self,
+            &signal::FrameBody::from(raw_body(frame)),
+            timeout,
+            signal::FrameCapacity::from(admission_limit),
+        )
+        .await
+        .map_err(TransportError::from)
+    }
+}
+
 impl<W: Write> LaneWriting for W {
     fn write_lane_frame(
         &mut self,
@@ -198,15 +262,48 @@ impl PeerCalling for UnixStream {
 }
 
 fn checked(raw: shared_translator::unix::Frame) -> Result<Frame, TransportError> {
+    checked_parts(raw.lane, raw.kind, raw.payload)
+}
+
+fn checked_body(mut body: Vec<u8>) -> Result<Frame, TransportError> {
+    if body.len() < shared_translator::unix::HEADER_BYTES {
+        return Err(TransportError::InvalidLength);
+    }
+    let lane = body[0];
+    let kind = body[1];
+    checked_parts(
+        lane,
+        kind,
+        body.split_off(shared_translator::unix::HEADER_BYTES),
+    )
+}
+
+fn checked_parts(lane: u8, kind: u8, payload: Vec<u8>) -> Result<Frame, TransportError> {
     let frame = Frame {
-        lane: decode_lane(raw.lane)?,
-        kind: decode_kind(raw.kind)?,
-        payload: raw.payload,
+        lane: decode_lane(lane)?,
+        kind: decode_kind(kind)?,
+        payload,
     };
     if matches!(frame.lane, Lane::PublicText | Lane::MetaText) {
         frame.text()?;
     }
     Ok(frame)
+}
+
+fn raw_body(frame: &Frame) -> Vec<u8> {
+    let mut body = Vec::with_capacity(shared_translator::unix::HEADER_BYTES + frame.payload.len());
+    body.push(encode_lane(&frame.lane));
+    body.push(encode_kind(&frame.kind));
+    body.extend_from_slice(&frame.payload);
+    body
+}
+
+fn validate_limit(limit: usize) -> Result<(), TransportError> {
+    if (shared_translator::unix::HEADER_BYTES..=signal::MAXIMUM_SIGNAL_BYTES).contains(&limit) {
+        Ok(())
+    } else {
+        Err(TransportError::InvalidLimit)
+    }
 }
 
 fn raw(frame: &Frame) -> shared_translator::unix::Frame {
@@ -257,7 +354,69 @@ fn encode_kind(kind: &Kind) -> u8 {
 mod tests {
     use super::*;
     use crate::maximum_wire_frame_bytes;
-    use std::io::Cursor;
+    use std::io::{Cursor, Write};
+    use std::os::unix::net::UnixStream as StdUnixStream;
+
+    fn asynchronous(stream: StdUnixStream) -> tokio::net::UnixStream {
+        stream.set_nonblocking(true).expect("nonblocking stream");
+        tokio::net::UnixStream::from_std(stream).expect("Tokio stream")
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .enable_time()
+            .build()
+            .expect("runtime")
+    }
+
+    #[test]
+    fn sync_and_async_lane_frames_have_one_wire_format() {
+        let expected = Frame {
+            lane: Lane::MetaText,
+            kind: Kind::Answered,
+            payload: b"Changed.7".to_vec(),
+        };
+        let (mut sync_writer, async_reader) = StdUnixStream::pair().expect("socket pair");
+        let mut async_reader = asynchronous(async_reader);
+        sync_writer
+            .write_lane_frame(&expected, 128)
+            .expect("sync write");
+        assert_eq!(
+            runtime()
+                .block_on(AsyncLaneReading::read_lane_frame(&mut async_reader, 128))
+                .expect("async read"),
+            expected
+        );
+
+        let (sync_reader, async_writer) = StdUnixStream::pair().expect("socket pair");
+        let mut async_writer = asynchronous(async_writer);
+        runtime()
+            .block_on(AsyncLaneWriting::write_lane_frame(
+                &mut async_writer,
+                &expected,
+                Duration::from_secs(1),
+                128,
+            ))
+            .expect("async write");
+        assert_eq!(
+            sync_reader.read_lane_frame(128).expect("sync read"),
+            expected
+        );
+    }
+
+    #[test]
+    fn async_lane_refuses_a_sync_unknown_lane_from_its_fragmented_body() {
+        let (mut sync_writer, async_reader) = StdUnixStream::pair().expect("socket pair");
+        let mut async_reader = asynchronous(async_reader);
+        sync_writer.write_all(&2_u32.to_be_bytes()).expect("prefix");
+        sync_writer.write_all(&[9]).expect("lane fragment");
+        sync_writer.write_all(&[0]).expect("kind fragment");
+        assert!(matches!(
+            runtime().block_on(AsyncLaneReading::read_lane_frame(&mut async_reader, 128)),
+            Err(TransportError::UnknownLane(9))
+        ));
+    }
 
     #[test]
     fn total_length_includes_lane_and_kind() {

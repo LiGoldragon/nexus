@@ -14,8 +14,8 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use signal::{
-    Capacious, ExchangeFault, FRAME_PREFIX_BYTES, FrameBody, FrameCapacity, FrameError,
-    FrameWriting, HandshakeReceipt, Restorable, Signal, Signalizable,
+    ExchangeFault, FRAME_PREFIX_BYTES, FrameBody, FrameCapacity, FrameError,
+    FramePrefix, FrameWriting, HandshakeReceipt, LengthDeclaring, Restorable, Signal, Signalizable,
 };
 
 use crate::DeadlineStream;
@@ -131,10 +131,18 @@ fn rest_of_frame(
     let mut prefix = [0_u8; FRAME_PREFIX_BYTES];
     prefix[0] = first;
     input.read_exact(&mut prefix[1..])?;
-    let length = capacity.admit(u32::from_be_bytes(prefix) as usize)?;
+    let length = admitted_length(prefix, capacity)?;
     let mut body = vec![0_u8; length];
     input.read_exact(&mut body)?;
     Ok(FrameBody::from(body))
+}
+
+/// Admits the body length declared by the one shared Signal prefix.
+pub(crate) fn admitted_length(
+    prefix: [u8; FRAME_PREFIX_BYTES],
+    capacity: FrameCapacity,
+) -> Result<usize, FrameError> {
+    FramePrefix::from(prefix).admitted_length(capacity)
 }
 
 /// A frame body, restored as one value of the exchange layer.
