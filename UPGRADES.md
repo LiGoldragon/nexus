@@ -1,5 +1,27 @@
 # Upgrades
 
+## nexus-exchange, nexus-querying and nexus-serving 0.5.0 — async exchange and owner-only listeners
+
+All three packages move together to 0.5.0. `nexus-exchange` removes
+`RetryingAccept`: an accept failure is returned to the caller instead of being
+retried in a hidden loop. It adds the async Unix-frame operations and
+`WireFraming`. `nexus-querying` adds `AsyncQueryingConnection`, `AsyncQuerying`
+and `AsyncExchangeFollowing`; they own Tokio Unix streams, so a cancelled task
+closes a pending read rather than leaving a worker thread behind.
+
+`nexus-serving::SocketBinding::bind` now takes the paired `UserId`. It refuses
+a runtime path that is not a real directory owned by that user with mode 0700,
+and creates its socket mode 0600. Its meta and public accept paths likewise
+return an accept error immediately; they do not retry it. Callers replace
+`RetryingAccept` and one-argument `bind` calls, and take the returned failure
+through their existing startup or serving boundary.
+
+This release has no new configurable authority or fallback policy. The core
+`nexus` crate remains the distinct 0.10.0 actor release and retains its exact
+Kameo dependency; these three packages do not add a second Kameo dependency.
+To adopt, repin all three 0.5.0 packages from one source revision and use the
+async querying API only where an async connection is intended.
+
 ## nexus 0.10.0 — obsolete socket authority removed
 
 `SocketAuthority` and `Permissive` are removed from `nexus`. They described an

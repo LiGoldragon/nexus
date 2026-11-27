@@ -19,10 +19,12 @@ zero-argument start. Its stable Sema discovery path is executable-owned rather
 than mutable configuration, so configuration cannot redirect a Nexus away from
 its domain state.
 
-`SocketAuthority` and `Permissive` are the second shared kind: the mode a socket
-is bound with and the peers that authority admits. The ordinary socket admits
-whoever the filesystem let through; the privileged socket is bound `0600` and
-answers only the user it belongs to.
+Socket authority is not a generic shared type. `nexus-serving` binds only in a
+real runtime directory owned by the paired user at mode `0700`, creates each
+socket at mode `0600`, and returns a bind or accept failure to its caller rather
+than retrying it invisibly. The meta socket admits the exact paired process by
+kernel credentials; public peer admission remains the component's existing
+`PeerAdmitting` boundary.
 
 `Situation` is the observed half of that metadata: the store file a Nexus
 actually opened and the sockets it actually bound, written at bind and never
@@ -30,15 +32,18 @@ read back as configuration. A store opened anywhere other than where its own
 record says it lives is a copy, and its recorded sockets belong to another
 process.
 
-`Publisher<State, Change>` is the subscription half: the one current state a
-Nexus publishes, read from the Publisher and kept nowhere else, and the
-streams that follow it. `publish` folds a change into the state with
-`signal::Following::after` and hands it to every open stream, answering with how many
-it `Reached`; `open` yields a `signal::Stream` that opens on the state as it
-stands, carries each later change in order, hands a subscriber that fell more
-than the `Capacity` behind the state anew as `Lagged`, and finishes when the
-Publisher is dropped. `resize` sets the `Capacity` on the mutable Publisher and
-every open stream follows it, answering with how many it `Reached`. No subscriber slows the Nexus or another subscriber.
+`Matrix<Record>` is the durable owner. It commits a record before handing its
+confirmed change to its private Kameo Publisher actor. Startup returns a
+`MatrixBinding` and its bound `PublisherCapability`; only that capability opens
+streams or resizes retained history. The actor folds each confirmed change with
+`signal::Following::after`, opens a stream on the current state, reports a
+subscriber that falls beyond `Capacity` as `Lagged`, and finishes streams when
+its owner ends. A subscriber never blocks a commit or another subscriber; a
+failed bounded handoff is owner failure, not a successful publication.
+
+The core `nexus` package pins the qualified Kameo 0.22.2-loom.1 dependency for
+these owners. `nexus-exchange`, `nexus-querying` and `nexus-serving` do not
+expose or duplicate that actor dependency.
 
 The vocabulary the Publisher speaks, `Capacity`, `Reached`, `Subscribable`
 and `Publishing`, is declared in `ethos/library.ethos` and
