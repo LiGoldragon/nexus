@@ -9,7 +9,6 @@
 
 #![forbid(unsafe_code)]
 
-mod authority;
 mod configuration;
 mod matrix;
 #[rustfmt::skip]
@@ -19,7 +18,6 @@ mod publisher;
 mod relocation;
 mod situation;
 
-pub use authority::{Permissive, SocketAuthority};
 pub use configuration::{Configurable, ConfigurationState, ConfigurationTransitionError};
 pub use generated::{Capacity, CapacityRefusal, Publishing, Reached, Subscribable};
 pub use matrix::{Matrix, MatrixStart, Memorizable};

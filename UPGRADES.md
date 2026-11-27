@@ -1,5 +1,34 @@
 # Upgrades
 
+## nexus 0.10.0 — obsolete socket authority removed
+
+`SocketAuthority` and `Permissive` are removed from `nexus`. They described an
+ordinary `0660` socket that admitted every filesystem-reachable peer, but they
+never bound or admitted a production socket and contradicted the local
+owner-only listener boundary. This is a source-breaking cleanup, not a new
+peer-policy surface.
+
+The real local socket path is unchanged: `nexus-serving::OwnedListener` and
+`Listening` retain their runtime-directory `0700` and Unix-socket `0600`
+checks; paired authority continues to use kernel peer credentials and the
+exact paired process. Configured peer admission remains the existing
+`PeerAdmitting` boundary. A typed configured peer-policy API does not yet
+exist, and this release does not invent one.
+
+Local qualification found no source use of the removed API outside its own
+module, re-export and tests. The scoped consumer bases were inspected at their
+current pins: `codex-harness-nexus-v1-50fc8f` uses `nexus` `d020a62`;
+`listener-library` and `listener-tests` use `ea4db5a`; none imports either
+symbol. That census is local, not a claim about all public git consumers. The
+serving listener mode and kernel/paired authority tests remain the evidence for
+the actual boundary.
+
+To adopt: repin `nexus` to this revision, remove imports and uses of
+`SocketAuthority` and `Permissive`, and bind local sockets through the existing
+serving listener path. Consumers that need configured peers keep their own
+existing `PeerAdmitting` implementation; there is no replacement general
+policy type.
+
 ## nexus-exchange, nexus-querying and nexus-serving 0.3.0 — the meta socket serves a stream, the Memory file is named from Named
 
 **The meta socket serves a stream.** A meta connection is served on the
