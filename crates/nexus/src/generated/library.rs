@@ -29,12 +29,6 @@ pub trait Subscribable {
 pub trait Publishing {
     type State;
     type Change;
-    fn create(
-        input_0: Self::State,
-        input_1: Capacity,
-    ) -> std::result::Result<Self, CapacityRefusal>
-    where
-        Self: Sized;
     fn publish(&mut self, input: Self::Change) -> Reached;
     fn resize(
         &mut self,
