@@ -955,7 +955,12 @@ rec {
         crateName = "kameo";
         version = "0.22.2";
         edition = "2024";
-        sha256 = "0am83imjgji4s4g4agk3x58b26z2m4b69vs35y0r016k7qrbgfkw";
+        workspace_member = null;
+        src = pkgs.fetchgit {
+          url = "https://github.com/LiGoldragon/kameo.git";
+          rev = "0ff914facd2dfcf791e0b50e96183e196f37081d";
+          sha256 = "0367qs44c3781fimmld5k6v0hwcsb5b6hgn994xrvmsj3cw1jvag";
+        };
         dependencies = [
           {
             name = "downcast-rs";
