@@ -23,5 +23,7 @@ Library
           title:[ ComponentTitle ] ]
   SocketNaming.[ socket_names.[ SocketNames ] ]
   MemoryNaming.[ memory_file.[ MemoryFile ] ]
-  LaneFailing.[ lane_failed:{ [ LaneFailure ] [ Self ] } ] ]  ; an emission outcome, failed on its lane
-[ ComponentName.[ SocketNaming MemoryNaming ] ]        ; associations
+  LaneFailing.[ lane_failed:{ [ LaneFailure ] [ Self ] } ]  ; an emission outcome, failed on its lane
+  WireFraming.{ [] [] [ MAXIMUM_FRAME_BYTES.FrameCapacityBytes ] [] } ]
+[ ComponentName.[ SocketNaming MemoryNaming ]
+  FrameCapacityBytes.[ WireFraming ] ]                  ; associations
