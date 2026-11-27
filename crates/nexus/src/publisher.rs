@@ -77,7 +77,7 @@ fn hold<State, Change>(
 
 /// The number of changes a capacity keeps; below one is refused, since a
 /// stream that can hold no change can follow none.
-fn kept_count(capacity: Capacity) -> Result<usize, CapacityRefusal> {
+pub(crate) fn checked_capacity(capacity: Capacity) -> Result<usize, CapacityRefusal> {
     match usize::try_from(capacity.0) {
         Ok(0) => Err(CapacityRefusal::Zero),
         Ok(count) => Ok(count),
@@ -185,7 +185,7 @@ where
     /// behind before they are handed the state anew. A capacity below one is
     /// refused.
     fn create(state: State, capacity: Capacity) -> Result<Self, CapacityRefusal> {
-        let capacity = kept_count(capacity)?;
+        let capacity = checked_capacity(capacity)?;
         let (announcement, _) = watch::channel(());
         Ok(Self {
             published: Arc::new(Mutex::new(Published {
@@ -225,7 +225,7 @@ where
     /// handed `Lagged` when it next reads. A capacity below one is refused,
     /// and the capacity stays as it was.
     fn resize(&mut self, capacity: Capacity) -> Result<Reached, CapacityRefusal> {
-        let capacity = kept_count(capacity)?;
+        let capacity = checked_capacity(capacity)?;
         hold(&self.published).keep(capacity);
         Ok(self.reached())
     }
