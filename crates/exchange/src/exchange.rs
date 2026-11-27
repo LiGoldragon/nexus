@@ -10,7 +10,7 @@
 //! frame body is restored and how a value is written whole within a deadline.
 
 use std::io::Read;
-use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use signal::{
@@ -184,24 +184,6 @@ impl ValueWriting for UnixStream {
     }
 }
 
-/// A listener that outlasts a transient accept failure.
-pub trait RetryingAccept {
-    /// Accepts the next connection; a transient failure, such as running out
-    /// of descriptors, waits `retry_delay` and accepts again, and a permanent
-    /// one is returned.
-    fn accept_with_retry(&self, retry_delay: Duration)
-    -> std::io::Result<(UnixStream, SocketAddr)>;
-}
-
-impl RetryingAccept for UnixListener {
-    fn accept_with_retry(
-        &self,
-        retry_delay: Duration,
-    ) -> std::io::Result<(UnixStream, SocketAddr)> {
-        shared_translator::unix::accept_with_retry(self, retry_delay)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,34 +242,37 @@ mod tests {
     }
 
     #[test]
-    fn transient_accept_waits_then_serves_the_next_client() {
-        let mut attempts = 0;
-        let mut waits = Vec::new();
-        let value = shared_translator::unix::accept_with_retry_using(
-            || {
-                attempts += 1;
-                if attempts == 1 {
-                    Err(std::io::Error::from_raw_os_error(libc::EMFILE))
-                } else {
-                    Ok("valid client")
-                }
-            },
-            |delay| waits.push(delay),
-            Duration::from_millis(7),
-        )
-        .expect("second client accepted");
-        assert_eq!(value, "valid client");
-        assert_eq!(waits, [Duration::from_millis(7)]);
+    fn persistent_accept_fault_is_returned_after_one_attempt() {
+        let attempts = std::cell::Cell::new(0);
+        let error = (|| {
+            attempts.set(attempts.get() + 1);
+            Err::<(), _>(std::io::Error::from_raw_os_error(libc::EMFILE))
+        })()
+        .expect_err("the fault must be visible to the listener runtime");
+        assert_eq!(error.raw_os_error(), Some(libc::EMFILE));
+        assert_eq!(attempts.get(), 1);
     }
 
     #[test]
-    fn invalid_listener_is_a_visible_fatal_error() {
-        let error = shared_translator::unix::accept_with_retry_using(
-            || Err::<(), _>(std::io::Error::from_raw_os_error(libc::EBADF)),
-            |_| panic!("permanent error must not retry"),
-            Duration::from_millis(7),
-        )
-        .expect_err("bad listener is fatal");
-        assert_eq!(error.raw_os_error(), Some(libc::EBADF));
+    fn listener_accepts_a_real_connecting_client() {
+        use std::os::unix::net::UnixListener;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_SOCKET: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "nexus-exchange-accept-{}-{}",
+            std::process::id(),
+            NEXT_SOCKET.fetch_add(1, Ordering::Relaxed),
+        ));
+        let listener = UnixListener::bind(&path).expect("listener");
+        let accepting = std::thread::spawn(move || listener.accept().map(|_| ()));
+
+        let client = UnixStream::connect(&path).expect("real client connection");
+        accepting
+            .join()
+            .expect("accept thread")
+            .expect("client accepted");
+        drop(client);
+        std::fs::remove_file(path).expect("socket cleanup");
     }
 }

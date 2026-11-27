@@ -28,8 +28,7 @@ mod paths;
 
 pub use admission::ValidAdmission;
 pub use exchange::{
-    EndingFrameReading, ExchangeError, IdleFrameReading, RetryingAccept, ValueRestoring,
-    ValueWriting,
+    EndingFrameReading, ExchangeError, IdleFrameReading, ValueRestoring, ValueWriting,
 };
 pub use generated::{
     Admission, ComponentName, ComponentTitle, FrameCapacityBytes, FrameDeadlineMilliseconds, Kind,

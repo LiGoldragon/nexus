@@ -5,7 +5,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Condvar, Mutex};
 
 use nexus_exchange::lane::PeerCalling;
-use nexus_exchange::{Named, RetryingAccept, SocketPaths, ValidAdmission};
+use nexus_exchange::{Named, SocketPaths, ValidAdmission};
 use shared_translator::placement::Place;
 use shared_translator::{Caller, PeerIdentity};
 
@@ -114,10 +114,7 @@ impl<Component: Named> Listening for Listeners<Component> {
 
     fn accept_meta(&self) -> std::io::Result<UnixStream> {
         loop {
-            let (stream, _) = self
-                .meta
-                .listener()
-                .accept_with_retry(self.admission.retry_delay)?;
+            let (stream, _) = self.meta.listener().accept()?;
             match self.translator.require_peer(&stream) {
                 Ok(()) => return Ok(stream),
                 Err(error) => {
@@ -145,10 +142,7 @@ impl<Component: Named> Listening for Listeners<Component> {
             .as_ref()
             .expect("public listener notified only after binding");
         loop {
-            let stream = listener
-                .listener()
-                .accept_with_retry(self.admission.retry_delay)?
-                .0;
+            let stream = listener.listener().accept()?.0;
             let actual = match stream.peer_caller() {
                 Ok(actual) => actual,
                 Err(error) => {
