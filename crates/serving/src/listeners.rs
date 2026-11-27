@@ -21,6 +21,7 @@ pub struct Listeners<Component> {
     public_ready: Condvar,
     admission: ValidAdmission,
     translator: PairedPeer,
+    owner: shared_translator::UserId,
 }
 
 /// A public connection accepted, with the authority its peer was admitted
@@ -88,7 +89,8 @@ impl<Component: Named> Listening for Listeners<Component> {
         translator: PeerIdentity,
     ) -> std::io::Result<Self> {
         let paths = SocketPaths::<Component>::from(place);
-        let meta = OwnedListener::bind(paths.meta.clone())?;
+        let owner = translator.user_id;
+        let meta = OwnedListener::bind(paths.meta.clone(), owner)?;
         Ok(Self {
             paths,
             meta,
@@ -96,11 +98,12 @@ impl<Component: Named> Listening for Listeners<Component> {
             public_ready: Condvar::new(),
             admission,
             translator: PairedPeer::capture(translator)?,
+            owner,
         })
     }
 
     fn stage_public(&self) -> std::io::Result<OwnedListener> {
-        OwnedListener::bind(self.paths.public.clone())
+        OwnedListener::bind(self.paths.public.clone(), self.owner)
     }
 
     fn publish_public(&self, listener: OwnedListener) {

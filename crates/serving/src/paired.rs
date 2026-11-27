@@ -1,4 +1,4 @@
-//! The paired translator's local-user admission.
+//! The paired translator's local-user base admission and exact authority.
 
 use std::os::unix::net::UnixStream;
 
@@ -6,10 +6,9 @@ use nexus_exchange::lane::PeerCalling;
 use shared_translator::unix::LivePeer;
 use shared_translator::{Caller, PeerIdentity, UserId};
 
-/// The owning user of the place's paired translator. The supplied process is
-/// captured at bootstrap so an impossible identity is refused, but admission
-/// relies on the kernel user credential: every process of the owner can use
-/// the owner-only pair socket.
+/// The owning user of the place's paired translator, and its exact live
+/// process identity. Same-user admission is a socket boundary only; authority
+/// delegated to the paired translator still requires this exact process.
 pub struct PairedPeer {
     owner: UserId,
     live: LivePeer,
@@ -20,11 +19,15 @@ pub trait PeerMatching: Sized {
     /// when the pairing is established.
     fn capture(identity: PeerIdentity) -> std::io::Result<Self>;
 
-    /// Whether the caller belongs to the owning local user.
+    /// Whether a kernel credential belongs to the owner of this place. This
+    /// admits a local connection; it does not authorize a claimed Caller.
+    fn admits_local_user(&self, caller: &Caller) -> bool;
+
+    /// Whether a kernel credential is the exact pinned paired translator.
     fn matches(&self, caller: &Caller) -> bool;
 
-    /// Refuses a connection whose SO_PEERCRED user is not the owning local
-    /// user.
+    /// Refuses a meta connection unless SO_PEERCRED identifies the exact
+    /// paired translator.
     fn require_peer(&self, stream: &UnixStream) -> std::io::Result<()>;
 }
 
@@ -37,8 +40,12 @@ impl PeerMatching for PairedPeer {
         })
     }
 
+    fn admits_local_user(&self, caller: &Caller) -> bool {
+        self.owner == caller.user_id
+    }
+
     fn matches(&self, caller: &Caller) -> bool {
-        self.owner == caller.user_id && self.live.is_live()
+        self.live.matches_caller(caller)
     }
 
     fn require_peer(&self, stream: &UnixStream) -> std::io::Result<()> {
@@ -50,7 +57,7 @@ impl PeerMatching for PairedPeer {
         } else {
             Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                "peer does not belong to the paired translator's user",
+                "peer is not the paired translator",
             ))
         }
     }
@@ -80,24 +87,26 @@ mod tests {
     }
 
     #[test]
-    fn paired_peer_accepts_another_process_of_the_owning_user() {
+    fn same_user_is_base_admitted_but_cannot_claim_paired_authority() {
         let identity = current_identity();
         let paired = PairedPeer::capture(identity.clone()).expect("live peer");
-        let same_user = Caller {
+        let nonpaired = Caller {
             user_id: identity.user_id,
             process_id: ProcessId(identity.process_id.0 + 1),
         };
-        assert!(paired.matches(&same_user));
+        assert!(paired.admits_local_user(&nonpaired));
+        assert!(!paired.matches(&nonpaired));
     }
 
     #[test]
-    fn paired_peer_refuses_a_different_user() {
+    fn paired_peer_refuses_a_different_user_at_the_base_boundary() {
         let identity = current_identity();
         let paired = PairedPeer::capture(identity.clone()).expect("live peer");
         let wrong_user = Caller {
             user_id: UserId(identity.user_id.0 + 1),
             process_id: identity.process_id,
         };
+        assert!(!paired.admits_local_user(&wrong_user));
         assert!(!paired.matches(&wrong_user));
     }
 }
