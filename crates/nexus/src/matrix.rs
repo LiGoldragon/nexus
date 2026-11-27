@@ -166,16 +166,25 @@ mod tests {
 
     use super::*;
 
-    #[derive(Clone, Debug, PartialEq, Eq)]
+    #[derive(Clone, Debug)]
     struct Entry {
         key: u32,
         value: Option<u32>,
+        // Test-only fold witness, intentionally ignored by record equality.
+        folds: Arc<AtomicU32>,
     }
+    impl PartialEq for Entry {
+        fn eq(&self, other: &Self) -> bool {
+            self.key == other.key && self.value == other.value
+        }
+    }
+    impl Eq for Entry {}
 
     impl Following for Entry {
         type Change = Self;
 
         fn after(_: Self, change: Self::Change) -> Self {
+            change.folds.fetch_add(1, Ordering::SeqCst);
             change
         }
     }
@@ -189,6 +198,7 @@ mod tests {
     #[derive(Clone)]
     struct Backend {
         durable: Arc<AtomicU32>,
+        folds: Arc<AtomicU32>,
         // Test-only: only this requested value blocks before persistence.
         gate_value: Option<u32>,
         gate: Option<CommitGate>,
@@ -196,9 +206,14 @@ mod tests {
 
     impl Backend {
         fn entry(&self) -> Entry {
-            match self.durable.load(Ordering::SeqCst) {
-                0 => entry(1, None),
-                stored => entry(1, Some(stored - 1)),
+            let value = match self.durable.load(Ordering::SeqCst) {
+                0 => None,
+                stored => Some(stored - 1),
+            };
+            Entry {
+                key: 1,
+                value,
+                folds: self.folds.clone(),
             }
         }
     }
@@ -227,6 +242,7 @@ mod tests {
             let committed = Self {
                 key: change.key,
                 value: change.value.map(|value| value + 100),
+                folds: backend.folds.clone(),
             };
             backend.durable.store(
                 committed.value.map_or(0, |value| value + 1),
@@ -330,7 +346,11 @@ mod tests {
     }
 
     fn entry(key: u32, value: Option<u32>) -> Entry {
-        Entry { key, value }
+        Entry {
+            key,
+            value,
+            folds: Arc::new(AtomicU32::new(0)),
+        }
     }
 
     async fn matrix_with_queues(
@@ -379,6 +399,7 @@ mod tests {
         matrix_with(
             Backend {
                 durable: Arc::new(AtomicU32::new(1)),
+                folds: Arc::new(AtomicU32::new(0)),
                 gate_value: None,
                 gate: None,
             },
@@ -440,6 +461,7 @@ mod tests {
     async fn restart_loads_the_exact_durable_record() {
         let backend = Backend {
             durable: Arc::new(AtomicU32::new(1)),
+            folds: Arc::new(AtomicU32::new(0)),
             gate_value: None,
             gate: None,
         };
@@ -498,6 +520,7 @@ mod tests {
         let (actor, capability) = matrix_with(
             Backend {
                 durable: Arc::new(AtomicU32::new(1)),
+                folds: Arc::new(AtomicU32::new(0)),
                 gate_value: Some(5),
                 gate: Some(gate.clone()),
             },
@@ -542,6 +565,7 @@ mod tests {
         let (actor, capability) = matrix_with_queues(
             Backend {
                 durable: Arc::new(AtomicU32::new(1)),
+                folds: Arc::new(AtomicU32::new(0)),
                 gate_value: Some(2),
                 gate: Some(gate.clone()),
             },
@@ -733,6 +757,7 @@ mod tests {
         let (actor, _) = matrix_with_queues(
             Backend {
                 durable: Arc::new(AtomicU32::new(1)),
+                folds: Arc::new(AtomicU32::new(0)),
                 gate_value: None,
                 gate: None,
             },
@@ -974,7 +999,18 @@ mod tests {
         // Kameo spawn_in_thread: its worker retains a strong ref (the known
         // registry baseline defect). This witnesses the supported explicit
         // stop path, with the bound Publisher capability intentionally alive.
-        let (actor, capability) = matrix(2, 1).await;
+        let folds = Arc::new(AtomicU32::new(0));
+        let (actor, capability) = matrix_with(
+            Backend {
+                durable: Arc::new(AtomicU32::new(1)),
+                folds: folds.clone(),
+                gate_value: None,
+                gate: None,
+            },
+            2,
+            1,
+        )
+        .await;
         let publisher = actor.ask(TestPublisher).await.expect("publisher");
         let mut stream = capability.open().await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
@@ -1049,9 +1085,41 @@ mod tests {
             .recv_timeout(OWNER_WATCHDOG)
             .expect("sole CommitPort sender closes Publisher after FIFO drain");
         assert_eq!(
+            folds.load(Ordering::SeqCst),
+            1,
+            "the buffered canonical change was folded before Publisher stopped"
+        );
+        assert_eq!(
             finished
                 .recv_timeout(OWNER_WATCHDOG)
                 .expect("closed Publisher concludes pending stream"),
+            None
+        );
+        assert!(capability.open().await.is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dropped_matrix_releases_its_publisher_and_pending_stream() {
+        // Mandatory regression for last-external-Matrix-ref behavior. It is
+        // intentionally distinct from explicit-stop R71: the held capability
+        // must not retain Matrix. The pinned spawn_in_thread registry graph is
+        // known red here until its dependency correction lands.
+        let (actor, capability) = matrix(2, 1).await;
+        let mut stream = capability.open().await.expect("open");
+        assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+        let (pending, finished) = pending_frame(stream);
+        pending
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("stream next reaches Poll::Pending");
+        let shutdown = shutdown_phase(actor.downgrade());
+        drop(actor);
+        shutdown
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("last external Matrix ref releases its worker");
+        assert_eq!(
+            finished
+                .recv_timeout(OWNER_WATCHDOG)
+                .expect("last external Matrix ref concludes stream"),
             None
         );
         assert!(capability.open().await.is_err());
