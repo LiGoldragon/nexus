@@ -97,11 +97,14 @@ mod tests {
     use std::os::unix::net::UnixStream;
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    use nexus_exchange::lane::PeerCalling;
+
     static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
     fn current_user() -> UserId {
         let (server, _client) = UnixStream::pair().expect("socket pair");
-        nexus_exchange::lane::PeerCalling::peer_caller(&server)
+        server
+            .peer_caller()
             .expect("kernel peer credentials")
             .user_id
     }
