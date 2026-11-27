@@ -90,7 +90,7 @@ impl<State, Change> PublisherStart<State, Change> {
     }
 }
 
-pub struct Publisher<State, Change>
+pub(crate) struct Publisher<State, Change>
 where
     State: Following<Change = Change> + Clone + Send + 'static,
     Change: Clone + Send + 'static,
