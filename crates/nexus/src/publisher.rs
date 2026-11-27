@@ -1,50 +1,43 @@
-//! Actor-confined publication for a Matrix.
-//!
-//! `Publisher` has no shared ownership and no locks. It is a field of its
-//! Matrix actor, which is consequently the sole owner of the current record,
-//! retained changes, registrations, and capacity. A returned stream retains
-//! only its private cursor, a level-triggered wake receiver, and a weak pull
-//! port; it cannot keep the actor alive.
-//!
-//! This first binding is deliberately Matrix-only: an independent owner needs
-//! a library-internal typed generic pull-port contract before it can bind this
-//! publisher; it is neither Ethos-generated nor a stored or wire value.
+//! The separate Kameo owner of subscription state and bounded history.
 
 use std::collections::VecDeque;
+use std::convert::Infallible;
+use std::marker::PhantomData;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 
 use futures_util::stream::{self, StreamExt};
-use kameo::actor::WeakActorRef;
-use signal::Frame;
+use kameo::{
+    actor::{Actor, ActorRef, Spawn, WeakActorRef},
+    message::{Context, Message},
+};
+use signal::{Following, Frame};
 use tokio::sync::watch;
 
-use crate::{
-    Capacity, CapacityRefusal, Publishing, Reached, Subscribable,
-    matrix::{Matrix, Memorizable, Position, Pull, PullCount, PullReply},
-};
+use crate::{Capacity, CapacityRefusal, Publishing, Reached, Subscribable};
 
-/// The Matrix-owned standing record and bounded change history.
-pub struct Publisher<Record: Memorizable> {
-    position: Position,
-    record: Record,
-    kept: VecDeque<(Position, Record::Change)>,
-    capacity: usize,
-    pull_count: PullCount,
-    wake: watch::Sender<()>,
-    pull: WeakActorRef<Matrix<Record>>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Position(pub(crate) u64);
+impl Position {
+    fn next(self) -> Self {
+        Self(self.0.checked_add(1).expect("publisher position exhausted"))
+    }
 }
 
-/// One newly opened stream's exact starting point.
-pub(crate) struct Registration<Record: Memorizable> {
-    pub(crate) position: Position,
-    pub(crate) record: Record,
-    pub(crate) wake: watch::Receiver<()>,
-    pub(crate) pull: WeakActorRef<Matrix<Record>>,
-    pub(crate) pull_count: PullCount,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PullCount(NonZeroUsize);
+impl PullCount {
+    pub const ONE: Self = Self(NonZeroUsize::MIN);
+    pub const fn new(count: NonZeroUsize) -> Self {
+        Self(count)
+    }
+    pub(crate) const fn get(self) -> usize {
+        self.0.get()
+    }
 }
 
-pub(crate) struct ValidatedCapacity(usize);
-
+#[derive(Clone, Copy)]
+pub(crate) struct ValidatedCapacity(pub(crate) usize);
 pub(crate) fn checked_capacity(capacity: Capacity) -> Result<ValidatedCapacity, CapacityRefusal> {
     match usize::try_from(capacity.0) {
         Ok(0) => Err(CapacityRefusal::Zero),
@@ -53,58 +46,90 @@ pub(crate) fn checked_capacity(capacity: Capacity) -> Result<ValidatedCapacity, 
     }
 }
 
-impl<Record: Memorizable> Subscribable for Publisher<Record> {
-    type State = Record;
-    type Change = Record::Change;
-
-    fn state(&self) -> Self::State {
-        self.record()
+/// Library-private, generic messages. They are not domain, stored, or wire values.
+pub(crate) struct PublisherPull {
+    after: Position,
+    count: usize,
+}
+impl PublisherPull {
+    pub(crate) fn after(after: Position, count: usize) -> Self {
+        Self { after, count }
     }
 }
-
-impl<Record: Memorizable> Publishing for Publisher<Record> {
-    type State = Record;
-    type Change = Record::Change;
-
-    fn publish(&mut self, change: Self::Change) -> Reached {
-        Publisher::publish(self, change)
-    }
-
-    fn resize(&mut self, capacity: Capacity) -> Result<Reached, CapacityRefusal> {
-        Publisher::resize(self, capacity)
-    }
-
-    fn open(&mut self) -> signal::Stream<Self::State, Self::Change> {
-        Publisher::open(self)
-    }
+pub(crate) enum PullReply<State, Change> {
+    Changes {
+        through: Position,
+        changes: Vec<Change>,
+    },
+    Lagged {
+        position: Position,
+        state: State,
+    },
+    Current,
 }
+pub(crate) struct PublisherPublish<Change>(pub(crate) Change);
+pub(crate) struct PublisherOpen;
+pub(crate) struct PublisherRead;
+pub(crate) struct PublisherResize(pub(crate) Capacity);
 
-impl<Record: Memorizable> Publisher<Record> {
-    pub(crate) fn new(
-        record: Record,
-        capacity: ValidatedCapacity,
-        pull_count: PullCount,
-        pull: WeakActorRef<Matrix<Record>>,
-    ) -> Self {
-        let (wake, _) = watch::channel(());
+/// There is no public or unbound Publisher construction path.
+pub(crate) struct PublisherStart<State, Change> {
+    state: State,
+    capacity: ValidatedCapacity,
+    pull_count: PullCount,
+    change: PhantomData<fn(Change)>,
+}
+impl<State, Change> PublisherStart<State, Change> {
+    pub(crate) fn new(state: State, capacity: ValidatedCapacity, pull_count: PullCount) -> Self {
         Self {
-            position: Position(0),
-            record,
-            kept: VecDeque::new(),
-            capacity: capacity.0,
+            state,
+            capacity,
             pull_count,
-            wake,
-            pull,
+            change: PhantomData,
         }
     }
+}
 
-    pub(crate) fn record(&self) -> Record {
-        self.record.clone()
+pub struct Publisher<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    position: Position,
+    state: State,
+    kept: VecDeque<(Position, Change)>,
+    capacity: usize,
+    pull_count: PullCount,
+    wake: watch::Sender<()>,
+    pull: WeakActorRef<Self>,
+}
+
+struct Registration<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    position: Position,
+    state: State,
+    wake: watch::Receiver<()>,
+    pull: WeakActorRef<Publisher<State, Change>>,
+    pull_count: PullCount,
+}
+
+impl<State, Change> Publisher<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    pub(crate) fn start(start: PublisherStart<State, Change>) -> ActorRef<Self> {
+        Self::spawn(start)
     }
-
-    pub(crate) fn publish(&mut self, change: Record::Change) -> Reached {
+    fn state(&self) -> State {
+        self.state.clone()
+    }
+    fn publish(&mut self, change: Change) -> Reached {
         self.position = self.position.next();
-        self.record = Record::after(self.record.clone(), change.clone());
+        self.state = State::after(self.state.clone(), change.clone());
         if self.kept.len() == self.capacity {
             self.kept.pop_front();
         }
@@ -112,8 +137,7 @@ impl<Record: Memorizable> Publisher<Record> {
         self.wake.send_replace(());
         self.reached()
     }
-
-    pub(crate) fn resize(&mut self, capacity: Capacity) -> Result<Reached, CapacityRefusal> {
+    fn resize(&mut self, capacity: Capacity) -> Result<Reached, CapacityRefusal> {
         let capacity = checked_capacity(capacity)?;
         self.capacity = capacity.0;
         while self.kept.len() > self.capacity {
@@ -122,8 +146,7 @@ impl<Record: Memorizable> Publisher<Record> {
         self.wake.send_replace(());
         Ok(self.reached())
     }
-
-    pub(crate) fn open(&mut self) -> signal::Stream<Record, Record::Change> {
+    fn open(&mut self) -> signal::Stream<State, Change> {
         let registration = self.register();
         let cursor = Cursor {
             position: registration.position,
@@ -133,66 +156,195 @@ impl<Record: Memorizable> Publisher<Record> {
             pull_count: registration.pull_count,
         };
         let following = stream::unfold(cursor, Cursor::advance);
-        let frames: Pin<
-            Box<dyn futures_util::Stream<Item = Frame<Record, Record::Change>> + Send>,
-        > = Box::pin(stream::iter([Frame::Opened(registration.record)]).chain(following));
+        let frames: Pin<Box<dyn futures_util::Stream<Item = Frame<State, Change>> + Send>> =
+            Box::pin(stream::iter([Frame::Opened(registration.state)]).chain(following));
         signal::Stream::from(frames)
     }
-
-    pub(crate) fn pull(&self, after: Position, count: usize) -> PullReply<Record> {
-        assert!(count > 0, "a Matrix pull must request a positive batch");
-        if after == self.position {
+    fn pull(&self, request: PublisherPull) -> PullReply<State, Change> {
+        assert!(
+            request.count > 0,
+            "a Publisher pull must request a positive batch"
+        );
+        if request.after == self.position {
             return PullReply::Current;
         }
         let Some((oldest, _)) = self.kept.front() else {
             return PullReply::Lagged {
                 position: self.position,
-                record: self.record.clone(),
+                state: self.state.clone(),
             };
         };
-        if after.next() < *oldest {
+        if request.after.next() < *oldest {
             return PullReply::Lagged {
                 position: self.position,
-                record: self.record.clone(),
+                state: self.state.clone(),
             };
         }
-        let start = usize::try_from(after.0 + 1 - oldest.0).expect("retained position fits usize");
+        let start =
+            usize::try_from(request.after.0 + 1 - oldest.0).expect("retained position fits usize");
         let changes: Vec<_> = self
             .kept
             .iter()
             .skip(start)
-            .take(count)
+            .take(request.count)
             .map(|(_, change)| change.clone())
             .collect();
-        let through = Position(after.0 + u64::try_from(changes.len()).expect("batch fits u64"));
+        let through =
+            Position(request.after.0 + u64::try_from(changes.len()).expect("batch fits u64"));
         PullReply::Changes { through, changes }
     }
-
-    fn register(&self) -> Registration<Record> {
+    fn register(&self) -> Registration<State, Change> {
         Registration {
             position: self.position,
-            record: self.record.clone(),
+            state: self.state.clone(),
             wake: self.wake.subscribe(),
             pull: self.pull.clone(),
             pull_count: self.pull_count,
         }
     }
-
     fn reached(&self) -> Reached {
         Reached(i64::try_from(self.wake.receiver_count()).unwrap_or(i64::MAX))
     }
 }
 
-struct Cursor<Record: Memorizable> {
-    position: Position,
-    pending: VecDeque<Record::Change>,
-    wake: watch::Receiver<()>,
-    pull: WeakActorRef<Matrix<Record>>,
-    pull_count: PullCount,
+impl<State, Change> Actor for Publisher<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    type Args = PublisherStart<State, Change>;
+    type Error = Infallible;
+    async fn on_start(args: Self::Args, actor_ref: ActorRef<Self>) -> Result<Self, Self::Error> {
+        let (wake, _) = watch::channel(());
+        Ok(Self {
+            position: Position(0),
+            state: args.state,
+            kept: VecDeque::new(),
+            capacity: args.capacity.0,
+            pull_count: args.pull_count,
+            wake,
+            pull: actor_ref.downgrade(),
+        })
+    }
 }
 
-impl<Record: Memorizable> Cursor<Record> {
-    async fn advance(mut self) -> Option<(Frame<Record, Record::Change>, Self)> {
+impl<State, Change> Message<PublisherPull> for Publisher<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    type Reply = Result<PullReply<State, Change>, Infallible>;
+    async fn handle(
+        &mut self,
+        pull: PublisherPull,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self.pull(pull))
+    }
+}
+impl<State, Change> Message<PublisherPublish<Change>> for Publisher<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    type Reply = Result<Reached, Infallible>;
+    async fn handle(
+        &mut self,
+        change: PublisherPublish<Change>,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self.publish(change.0))
+    }
+}
+impl<State, Change> Message<PublisherOpen> for Publisher<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    type Reply = Result<signal::Stream<State, Change>, Infallible>;
+    async fn handle(
+        &mut self,
+        _: PublisherOpen,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self.open())
+    }
+}
+impl<State, Change> Message<PublisherRead> for Publisher<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    type Reply = Result<State, Infallible>;
+    async fn handle(
+        &mut self,
+        _: PublisherRead,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self.state())
+    }
+}
+impl<State, Change> Message<PublisherResize> for Publisher<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    type Reply = Result<Result<Reached, CapacityRefusal>, Infallible>;
+    async fn handle(
+        &mut self,
+        resize: PublisherResize,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self.resize(resize.0))
+    }
+}
+
+impl<State, Change> Subscribable for Publisher<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    type State = State;
+    type Change = Change;
+    fn state(&self) -> Self::State {
+        self.state()
+    }
+}
+impl<State, Change> Publishing for Publisher<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    type State = State;
+    type Change = Change;
+    fn publish(&mut self, c: Change) -> Reached {
+        self.publish(c)
+    }
+    fn resize(&mut self, c: Capacity) -> Result<Reached, CapacityRefusal> {
+        self.resize(c)
+    }
+    fn open(&mut self) -> signal::Stream<State, Change> {
+        self.open()
+    }
+}
+
+struct Cursor<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    position: Position,
+    pending: VecDeque<Change>,
+    wake: watch::Receiver<()>,
+    pull: WeakActorRef<Publisher<State, Change>>,
+    pull_count: PullCount,
+}
+impl<State, Change> Cursor<State, Change>
+where
+    State: Following<Change = Change> + Clone + Send + 'static,
+    Change: Clone + Send + 'static,
+{
+    async fn advance(mut self) -> Option<(Frame<State, Change>, Self)> {
         loop {
             if let Some(change) = self.pending.pop_front() {
                 return Some((Frame::Changed(change), self));
@@ -200,7 +352,7 @@ impl<Record: Memorizable> Cursor<Record> {
             let reply = {
                 let actor = self.pull.upgrade()?;
                 actor
-                    .ask(Pull::after(self.position, self.pull_count.get()))
+                    .ask(PublisherPull::after(self.position, self.pull_count.get()))
                     .await
                     .ok()?
             };
@@ -210,9 +362,9 @@ impl<Record: Memorizable> Cursor<Record> {
                     self.position = through;
                     self.pending = changes.into();
                 }
-                PullReply::Lagged { position, record } => {
+                PullReply::Lagged { position, state } => {
                     self.position = position;
-                    return Some((Frame::Lagged(record), self));
+                    return Some((Frame::Lagged(state), self));
                 }
                 PullReply::Current => {
                     if self.wake.changed().await.is_err() {

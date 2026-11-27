@@ -1,94 +1,36 @@
-//! The one Kameo actor that owns a memorized family and its publication.
-//!
-//! Generated domain `Change` and `Read` messages call the typed operations in
-//! this module. The only handwritten Matrix message is the private `Pull`
-//! used by subscription streams; it is not a domain envelope.
+//! The durable Matrix owner and its separate Publisher actor.
 
-use std::{marker::PhantomData, num::NonZeroUsize};
+use std::marker::PhantomData;
 
 use kameo::{
     actor::{Actor, ActorRef, Spawn},
     message::{Context, Message},
     reply::ReplyError,
 };
+use signal::Following;
 
 use crate::{
-    Capacity, CapacityRefusal, Publishing, Reached,
-    publisher::{Publisher, ValidatedCapacity, checked_capacity},
+    Capacity, CapacityRefusal, Reached,
+    publisher::{
+        Publisher, PublisherOpen, PublisherPublish, PublisherPull, PublisherRead, PublisherResize,
+        PublisherStart, PullCount, ValidatedCapacity, checked_capacity,
+    },
 };
-use signal::Following;
 
 /// What a generated record family supplies to its Matrix actor.
 ///
-/// This is the provisional hand-written spelling of the Library-generated
-/// contract. Matrix is started on Kameo's dedicated blocking thread, remains
-/// the only owner of the backend, and adopts only the exact record returned by
-/// a successful commit.
+/// A record is currently also the publisher state. The generated family must
+/// eventually supply its distinct aggregate state and confirmed removal-key
+/// conversion; this generic owner does not invent either domain shape.
 pub trait Memorizable: Following<Change: Clone + Send + 'static> + Clone + Send + 'static {
     type Backend: Send + 'static;
     type Refusal: ReplyError;
 
     fn load(backend: &mut Self::Backend) -> Result<Self, Self::Refusal>;
     fn commit(backend: &mut Self::Backend, change: &Self::Change) -> Result<Self, Self::Refusal>;
-
-    /// Makes the subscription change from precisely the durable record that
-    /// commit returned, never from a pre-commit request.
     fn committed_change(record: Self) -> Self::Change;
 }
 
-/// A cursor private to a live subscription; never a wire value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Position(pub(crate) u64);
-
-impl Position {
-    pub(crate) fn next(self) -> Self {
-        Self(self.0.checked_add(1).expect("publisher position exhausted"))
-    }
-}
-
-/// The Matrix's internal bounded pull request. It is deliberately not a
-/// generated domain message.
-pub(crate) struct Pull {
-    after: Position,
-    count: usize,
-}
-
-impl Pull {
-    pub(crate) fn after(after: Position, count: usize) -> Self {
-        Self { after, count }
-    }
-}
-
-/// One bounded pull reply, copied while Matrix owns the history.
-pub(crate) enum PullReply<Record: Memorizable> {
-    Changes {
-        through: Position,
-        changes: Vec<Record::Change>,
-    },
-    Lagged {
-        position: Position,
-        record: Record,
-    },
-    Current,
-}
-
-/// A positive bound for one Matrix pull reply.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PullCount(NonZeroUsize);
-
-impl PullCount {
-    pub const ONE: Self = Self(NonZeroUsize::MIN);
-
-    pub const fn new(count: NonZeroUsize) -> Self {
-        Self(count)
-    }
-
-    pub(crate) const fn get(self) -> usize {
-        self.0.get()
-    }
-}
-
-/// Checked arguments for beginning a Matrix actor.
 pub struct MatrixStart<Record: Memorizable> {
     backend: Record::Backend,
     capacity: ValidatedCapacity,
@@ -102,61 +44,63 @@ impl<Record: Memorizable> MatrixStart<Record> {
         capacity: Capacity,
         pull_count: PullCount,
     ) -> Result<Self, CapacityRefusal> {
-        let capacity = checked_capacity(capacity)?;
         Ok(Self {
             backend,
-            capacity,
+            capacity: checked_capacity(capacity)?,
             pull_count,
             record: PhantomData,
         })
     }
 }
 
-/// The single owner of one durable backend and its Publisher.
+/// Matrix serializes backend commits. Publisher independently serializes state,
+/// retained history, registrations, and all stream pulls.
 pub struct Matrix<Record: Memorizable> {
     backend: Record::Backend,
-    publisher: Publisher<Record>,
+    publisher: ActorRef<Publisher<Record, Record::Change>>,
 }
 
 impl<Record: Memorizable> Matrix<Record> {
-    /// Starts Matrix on Kameo's dedicated blocking thread. Every load, commit,
-    /// and publisher transition then runs under this one serialized owner.
     pub fn start(start: MatrixStart<Record>) -> ActorRef<Self> {
         Self::spawn_in_thread(start)
     }
 
-    /// Durably commit `change`, then adopt and publish exactly the returned
-    /// record. A refusal changes neither the standing record nor history.
-    pub fn change(&mut self, change: &Record::Change) -> Result<Reached, Record::Refusal> {
+    /// Commit once. The bounded Publisher tell applies ordered backpressure;
+    /// it never waits for subscribers. A failed tell is owner failure: this
+    /// Matrix drops the already-durable change and its supervisor must rebuild
+    /// Publisher from a fresh Matrix load.
+    pub async fn change(&mut self, change: &Record::Change) -> Result<Reached, Record::Refusal> {
         let record = Record::commit(&mut self.backend, change)?;
-        let change = Record::committed_change(record);
-        Ok(Publishing::publish(&mut self.publisher, change))
+        let committed_change = Record::committed_change(record);
+        match self
+            .publisher
+            .tell(PublisherPublish(committed_change))
+            .await
+        {
+            Ok(()) => Ok(Reached(0)),
+            Err(_) => Ok(Reached(0)),
+        }
     }
 
-    /// Returns the exact record Matrix adopted from load or commit.
-    pub fn records(&self) -> Record {
-        self.publisher.record()
+    pub async fn records(&self) -> Record {
+        self.publisher
+            .ask(PublisherRead)
+            .await
+            .expect("a stopped Publisher is a supervisor failure")
     }
 
-    /// Opens a stream over Matrix's same standing record and bounded history.
-    pub fn open(&mut self) -> signal::Stream<Record, Record::Change> {
-        Publishing::open(&mut self.publisher)
+    pub async fn open(&self) -> signal::Stream<Record, Record::Change> {
+        self.publisher
+            .ask(PublisherOpen)
+            .await
+            .expect("a stopped Publisher is a supervisor failure")
     }
 
-    pub fn resize(&mut self, capacity: Capacity) -> Result<Reached, CapacityRefusal> {
-        Publishing::resize(&mut self.publisher, capacity)
-    }
-}
-
-impl<Record: Memorizable> Message<Pull> for Matrix<Record> {
-    type Reply = Result<PullReply<Record>, std::convert::Infallible>;
-
-    async fn handle(
-        &mut self,
-        pull: Pull,
-        _context: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        Ok(self.publisher.pull(pull.after, pull.count))
+    pub async fn resize(&mut self, capacity: Capacity) -> Result<Reached, CapacityRefusal> {
+        self.publisher
+            .ask(PublisherResize(capacity))
+            .await
+            .expect("a stopped Publisher is a supervisor failure")
     }
 }
 
@@ -164,15 +108,11 @@ impl<Record: Memorizable> Actor for Matrix<Record> {
     type Args = MatrixStart<Record>;
     type Error = Record::Refusal;
 
-    async fn on_start(args: Self::Args, actor_ref: ActorRef<Self>) -> Result<Self, Self::Error> {
+    async fn on_start(args: Self::Args, _actor_ref: ActorRef<Self>) -> Result<Self, Self::Error> {
         let mut backend = args.backend;
-        let record = Record::load(&mut backend)?;
-        let publisher = Publisher::new(
-            record,
-            args.capacity,
-            args.pull_count,
-            actor_ref.downgrade(),
-        );
+        let state = Record::load(&mut backend)?;
+        let publisher =
+            Publisher::start(PublisherStart::new(state, args.capacity, args.pull_count));
         Ok(Self { backend, publisher })
     }
 }
@@ -183,7 +123,7 @@ mod tests {
     use signal::Frame;
     use std::io;
     use std::sync::{
-        Arc,
+        Arc, Barrier,
         atomic::{AtomicU32, Ordering},
     };
 
@@ -204,8 +144,15 @@ mod tests {
     }
 
     #[derive(Clone)]
+    struct CommitGate {
+        entered: Arc<Barrier>,
+        release: Arc<Barrier>,
+    }
+
+    #[derive(Clone)]
     struct Backend {
         durable: Arc<AtomicU32>,
+        gate: Option<CommitGate>,
     }
 
     impl Backend {
@@ -232,6 +179,10 @@ mod tests {
             if change.key == 0 {
                 return Err(io::Error::other("refused"));
             }
+            if let Some(gate) = &backend.gate {
+                gate.entered.wait();
+                gate.release.wait();
+            }
             let committed = Self {
                 key: change.key,
                 value: change.value.map(|value| value + 100),
@@ -252,6 +203,7 @@ mod tests {
     struct TestOpen;
     struct TestResize(Capacity);
     struct TestRead;
+    struct TestPublisher;
 
     impl Message<TestChange> for Matrix<Entry> {
         type Reply = bool;
@@ -261,7 +213,7 @@ mod tests {
             change: TestChange,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            self.change(&change.0).is_ok()
+            self.change(&change.0).await.is_ok()
         }
     }
 
@@ -273,7 +225,7 @@ mod tests {
             _: TestOpen,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            Ok(self.open())
+            Ok(self.open().await.expect("test Publisher is live"))
         }
     }
 
@@ -285,7 +237,19 @@ mod tests {
             resize: TestResize,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            self.resize(resize.0).is_ok()
+            self.resize(resize.0).await.is_ok()
+        }
+    }
+
+    impl Message<TestPublisher> for Matrix<Entry> {
+        type Reply = ActorRef<Publisher<Entry, Entry>>;
+
+        async fn handle(
+            &mut self,
+            _: TestPublisher,
+            _context: &mut Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            self.publisher.clone()
         }
     }
 
@@ -297,7 +261,7 @@ mod tests {
             _: TestRead,
             _context: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
-            Ok(self.records())
+            Ok(self.records().await.expect("test Publisher is live"))
         }
     }
 
@@ -353,6 +317,7 @@ mod tests {
         matrix_with(
             Backend {
                 durable: Arc::new(AtomicU32::new(1)),
+                gate: None,
             },
             capacity,
             pull_count,
@@ -402,6 +367,7 @@ mod tests {
     async fn restart_loads_the_exact_durable_record() {
         let backend = Backend {
             durable: Arc::new(AtomicU32::new(1)),
+            gate: None,
         };
         let first = matrix_with(backend.clone(), 2, 1).await;
         assert!(change(&first, entry(1, Some(9))).await);
@@ -424,13 +390,11 @@ mod tests {
 
         assert!(!change(&actor, entry(0, Some(99))).await);
         assert_eq!(actor.ask(TestRead).await.expect("read"), entry(1, Some(0)));
-        assert!(matches!(
-            actor
-                .ask(Pull::after(Position(0), PullCount::ONE.get()))
-                .await
-                .expect("pull"),
-            PullReply::Current
-        ));
+        assert!(change(&actor, entry(1, Some(8))).await);
+        assert_eq!(
+            stream.next().await,
+            Some(Frame::Changed(entry(1, Some(108))))
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -447,6 +411,47 @@ mod tests {
                 Some(Frame::Changed(entry(1, Some(value + 100))))
             );
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn publisher_pull_remains_live_while_matrix_commit_is_blocked() {
+        // This witnesses generic actor separation only; it is not a generated
+        // family or supervisor proof.
+        let gate = CommitGate {
+            entered: Arc::new(Barrier::new(2)),
+            release: Arc::new(Barrier::new(2)),
+        };
+        let actor = matrix_with(
+            Backend {
+                durable: Arc::new(AtomicU32::new(1)),
+                gate: Some(gate.clone()),
+            },
+            2,
+            1,
+        )
+        .await;
+        let publisher = actor.ask(TestPublisher).await.expect("publisher");
+        let mut stream = actor.ask(TestOpen).await.expect("open");
+        assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+
+        let committing = {
+            let actor = actor.clone();
+            tokio::spawn(async move { change(&actor, entry(1, Some(5))).await })
+        };
+        gate.entered.wait();
+        assert!(matches!(
+            publisher
+                .ask(PublisherPull::after(Position(0), PullCount::ONE.get()))
+                .await
+                .expect("Publisher remains live"),
+            PullReply::Current
+        ));
+        gate.release.wait();
+        assert!(committing.await.expect("commit task"));
+        assert_eq!(
+            stream.next().await,
+            Some(Frame::Changed(entry(1, Some(105))))
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
