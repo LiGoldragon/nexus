@@ -7,7 +7,8 @@
 //! port; it cannot keep the actor alive.
 //!
 //! This first binding is deliberately Matrix-only: an independent owner needs
-//! a generated typed pull-port contract before it can bind this publisher.
+//! a library-internal typed generic pull-port contract before it can bind this
+//! publisher; it is neither Ethos-generated nor a stored or wire value.
 
 use std::collections::VecDeque;
 use std::pin::Pin;
