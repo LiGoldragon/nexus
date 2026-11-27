@@ -2,7 +2,12 @@
 
 use std::io;
 
-use nexus::{Capacity, CapacityRefusal, MatrixStart, Memorizable, PullCount};
+use std::num::NonZeroUsize;
+
+use nexus::{
+    Capacity, CapacityRefusal, CommitQueueCapacity, MailboxCapacity, MatrixStart, Memorizable,
+    PullCount,
+};
 use signal::Following;
 
 #[derive(Clone)]
@@ -34,12 +39,33 @@ impl Memorizable for Record {
 #[test]
 fn matrix_start_checks_the_single_publisher_capacity_rule() {
     assert!(matches!(
-        MatrixStart::<Record>::new((), Capacity(0), PullCount::ONE),
+        MatrixStart::<Record>::new(
+            (),
+            Capacity(0),
+            PullCount::ONE,
+            CommitQueueCapacity::new(NonZeroUsize::MIN),
+            MailboxCapacity::new(NonZeroUsize::MIN),
+        ),
         Err(CapacityRefusal::Zero)
     ));
     assert!(matches!(
-        MatrixStart::<Record>::new((), Capacity(-1), PullCount::ONE),
+        MatrixStart::<Record>::new(
+            (),
+            Capacity(-1),
+            PullCount::ONE,
+            CommitQueueCapacity::new(NonZeroUsize::MIN),
+            MailboxCapacity::new(NonZeroUsize::MIN),
+        ),
         Err(CapacityRefusal::Negative)
     ));
-    assert!(MatrixStart::<Record>::new((), Capacity(1), PullCount::ONE).is_ok());
+    assert!(
+        MatrixStart::<Record>::new(
+            (),
+            Capacity(1),
+            PullCount::ONE,
+            CommitQueueCapacity::new(NonZeroUsize::MIN),
+            MailboxCapacity::new(NonZeroUsize::MIN),
+        )
+        .is_ok()
+    );
 }

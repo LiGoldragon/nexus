@@ -139,7 +139,9 @@ where
         Self { actor }
     }
 
-    pub async fn open(&self) -> Result<signal::Stream<State, Change>, kameo::error::SendError<()>> {
+    pub async fn open(
+        &self,
+    ) -> Result<signal::Stream<State, Change>, kameo::error::SendError<(), Infallible>> {
         self.actor
             .ask(PublisherOpen)
             .await
@@ -149,7 +151,7 @@ where
     pub async fn resize(
         &self,
         capacity: Capacity,
-    ) -> Result<Result<Reached, CapacityRefusal>, kameo::error::SendError<()>> {
+    ) -> Result<Result<Reached, CapacityRefusal>, kameo::error::SendError<(), Infallible>> {
         self.actor
             .ask(PublisherResize(capacity))
             .await
@@ -229,7 +231,8 @@ where
     ) -> PublisherBinding<State, Change> {
         let (sender, receiver) = mpsc::channel(start.commit_queue_capacity.get());
         start.commits = Some(receiver);
-        let actor = Self::spawn_with_mailbox(start, mailbox::bounded(start.mailbox_capacity.get()));
+        let mailbox = mailbox::bounded(start.mailbox_capacity.get());
+        let actor = Self::spawn_with_mailbox(start, mailbox);
         PublisherBinding {
             actor,
             commits: CommitPort { sender },
@@ -387,7 +390,11 @@ where
                             continue;
                         }
                         Err(mpsc::error::TryRecvError::Empty) => {}
-                        Err(mpsc::error::TryRecvError::Disconnected) => self.commits = None,
+                        // Tokio reports Disconnected only after every buffered
+                        // change was received. Matrix was the sole sender, so
+                        // a surviving capability cannot keep this incarnation
+                        // alive once its durable handoff has drained.
+                        Err(mpsc::error::TryRecvError::Disconnected) => return Ok(None),
                     }
                 }
                 if let Some(signal) = self.deferred.take() {
@@ -404,12 +411,9 @@ where
                             match commits.poll_recv(context) {
                                 Poll::Ready(Some(change)) => {
                                     self.deferred = Some(signal);
-                                    Poll::Ready(NextInput::Commit(change))
+                                    Poll::Ready(NextInput::Commit(Some(change)))
                                 }
-                                Poll::Ready(None) => {
-                                    self.commits = None;
-                                    Poll::Ready(NextInput::Signal(Some(signal)))
-                                }
+                                Poll::Ready(None) => Poll::Ready(NextInput::Commit(None)),
                                 Poll::Pending => Poll::Ready(NextInput::Signal(Some(signal))),
                             }
                         } else {
@@ -429,8 +433,10 @@ where
 
                 match input {
                     NextInput::Signal(signal) => return Ok(signal),
-                    NextInput::Commit(Some(change)) => self.publish(change),
-                    NextInput::Commit(None) => self.commits = None,
+                    NextInput::Commit(Some(change)) => {
+                        self.publish(change);
+                    }
+                    NextInput::Commit(None) => return Ok(None),
                 }
             }
         }

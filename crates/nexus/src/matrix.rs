@@ -153,7 +153,7 @@ mod tests {
     use futures_util::StreamExt;
     use kameo::message::{Context, Message};
     use signal::Frame;
-    use std::future::{Future, poll_fn};
+    use std::future::{Future, IntoFuture, poll_fn};
     use std::io;
     use std::sync::{
         Arc, Barrier,
@@ -645,7 +645,9 @@ mod tests {
         let raw_publisher = publisher.clone();
         tokio::spawn(async move {
             let mut ask = Box::pin(
-                raw_publisher.ask(PublisherPull::after(Position(1), PullCount::ONE.get())),
+                raw_publisher
+                    .ask(PublisherPull::after(Position(1), PullCount::ONE.get()))
+                    .into_future(),
             );
             let mut reported_pending = false;
             let reply = poll_fn(|context| match ask.as_mut().poll(context) {
@@ -771,7 +773,11 @@ mod tests {
         let (pull_done_send, pull_done) = mpsc::sync_channel(1);
         let waiting_publisher = publisher.clone();
         tokio::spawn(async move {
-            let mut ask = Box::pin(waiting_publisher.ask(PublisherPull::after(Position(0), 2)));
+            let mut ask = Box::pin(
+                waiting_publisher
+                    .ask(PublisherPull::after(Position(0), 2))
+                    .into_future(),
+            );
             let mut reported_pending = false;
             let reply = poll_fn(|context| match ask.as_mut().poll(context) {
                 Poll::Pending => {
@@ -963,24 +969,91 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn dropped_matrix_releases_its_publisher_and_pending_stream() {
+    async fn explicit_matrix_stop_drains_fifo_then_closes_stream_despite_capability() {
+        // A caller's last Matrix ActorRef drop is not a lifecycle signal for
+        // Kameo spawn_in_thread: its worker retains a strong ref (the known
+        // registry baseline defect). This witnesses the supported explicit
+        // stop path, with the bound Publisher capability intentionally alive.
         let (actor, capability) = matrix(2, 1).await;
+        let publisher = actor.ask(TestPublisher).await.expect("publisher");
         let mut stream = capability.open().await.expect("open");
         assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+
+        // Hold Publisher after Open. Matrix can still complete the durable
+        // change handoff into its sole-sender FIFO, leaving one buffered item
+        // to be drained only after Matrix has stopped and dropped that sender.
+        let (hold_entered_send, hold_entered) = mpsc::sync_channel(1);
+        let (hold_done_send, hold_done) = mpsc::sync_channel(1);
+        let release_publisher = Arc::new(Notify::new());
+        let holding_publisher = publisher.clone();
+        let holding_release = release_publisher.clone();
+        tokio::spawn(async move {
+            hold_done_send
+                .send(
+                    holding_publisher
+                        .ask(TestHoldPublisher {
+                            entered: hold_entered_send,
+                            release: holding_release,
+                        })
+                        .await
+                        .is_ok(),
+                )
+                .expect("test receives Publisher hold conclusion");
+        });
+        hold_entered
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("Publisher hold handler starts");
         let (pending, finished) = pending_frame(stream);
         pending
             .recv_timeout(OWNER_WATCHDOG)
             .expect("stream next reaches Poll::Pending");
-        let shutdown = shutdown_phase(actor.downgrade());
-        drop(actor);
-        shutdown
+        let (commit_send, commit_done) = mpsc::sync_channel(1);
+        let committing = actor.clone();
+        tokio::spawn(async move {
+            commit_send
+                .send(change(&committing, entry(1, Some(1))).await)
+                .expect("test receives FIFO enqueue result");
+        });
+        assert!(
+            commit_done
+                .recv_timeout(OWNER_WATCHDOG)
+                .expect("Matrix returns after FIFO enqueue")
+        );
+
+        let matrix_shutdown = shutdown_phase(actor.downgrade());
+        let publisher_shutdown = shutdown_phase(publisher.downgrade());
+        drop(publisher);
+        let (stop_send, stop_done) = mpsc::sync_channel(1);
+        let stopping = actor.clone();
+        tokio::spawn(async move {
+            stop_send
+                .send(stopping.stop_gracefully().await.is_ok())
+                .expect("test receives Matrix stop signal result");
+        });
+        assert!(
+            stop_done
+                .recv_timeout(OWNER_WATCHDOG)
+                .expect("explicit Matrix stop signal completes")
+        );
+        matrix_shutdown
             .recv_timeout(OWNER_WATCHDOG)
             .expect("Matrix shutdown completes");
+
+        release_publisher.notify_one();
+        assert!(
+            hold_done
+                .recv_timeout(OWNER_WATCHDOG)
+                .expect("Publisher hold finishes")
+        );
+        publisher_shutdown
+            .recv_timeout(OWNER_WATCHDOG)
+            .expect("sole CommitPort sender closes Publisher after FIFO drain");
         assert_eq!(
             finished
                 .recv_timeout(OWNER_WATCHDOG)
-                .expect("dropped Matrix concludes stream"),
+                .expect("closed Publisher concludes pending stream"),
             None
         );
+        assert!(capability.open().await.is_err());
     }
 }
