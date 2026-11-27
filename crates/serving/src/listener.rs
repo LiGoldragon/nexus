@@ -71,7 +71,7 @@ fn require_owner_only_directory(path: &Path, owner: UserId) -> std::io::Result<(
             "Nexus runtime directory must have mode 0700",
         ));
     }
-    if i64::try_from(metadata.uid()).ok() != Some(owner.0) {
+    if i64::from(metadata.uid()) != owner.0 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             "Nexus runtime directory is not owned by the paired user",

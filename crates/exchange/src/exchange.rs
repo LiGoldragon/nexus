@@ -242,15 +242,29 @@ mod tests {
     }
 
     #[test]
-    fn persistent_accept_fault_is_returned_after_one_attempt() {
-        let attempts = std::cell::Cell::new(0);
-        let error = (|| {
-            attempts.set(attempts.get() + 1);
-            Err::<(), _>(std::io::Error::from_raw_os_error(libc::EMFILE))
-        })()
-        .expect_err("the fault must be visible to the listener runtime");
-        assert_eq!(error.raw_os_error(), Some(libc::EMFILE));
-        assert_eq!(attempts.get(), 1);
+    fn a_real_nonblocking_listener_returns_its_accept_fault_without_polling() {
+        use std::os::unix::net::UnixListener;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_SOCKET: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "nexus-exchange-nonblocking-{}-{}",
+            std::process::id(),
+            NEXT_SOCKET.fetch_add(1, Ordering::Relaxed),
+        ));
+        let listener = UnixListener::bind(&path).expect("listener");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking listener");
+
+        let error = match listener.accept() {
+            Ok(_) => panic!("no client was connected"),
+            Err(error) => error,
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+
+        drop(listener);
+        std::fs::remove_file(path).expect("socket cleanup");
     }
 
     #[test]
