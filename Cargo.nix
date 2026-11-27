@@ -2670,13 +2670,13 @@ rec {
       };
       "translator" = rec {
         crateName = "translator";
-        version = "0.5.2";
+        version = "0.5.3";
         edition = "2021";
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/LiGoldragon/translator";
-          rev = "29601a3485bf8b726e7a2da7b3fa73a8a8bce58d";
-          sha256 = "1jsa473338b64cr1bsbwmk1zczs3vba66qxhf5yw4kgaai1ich7z";
+          rev = "fc037957ca0887165fee69abbc0eea5169b5980a";
+          sha256 = "15c20999aqsxywrfn2vcz5szjyi468wqimlhk8sn3s9k2yzynsrh";
         };
         dependencies = [
           {

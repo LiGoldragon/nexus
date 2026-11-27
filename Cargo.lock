@@ -782,8 +782,8 @@ dependencies = [
 
 [[package]]
 name = "translator"
-version = "0.5.2"
-source = "git+https://github.com/LiGoldragon/translator?rev=29601a3#29601a3485bf8b726e7a2da7b3fa73a8a8bce58d"
+version = "0.5.3"
+source = "git+https://github.com/LiGoldragon/translator?rev=fc037957ca0887165fee69abbc0eea5169b5980a#fc037957ca0887165fee69abbc0eea5169b5980a"
 dependencies = [
  "datom-codec",
  "libc",
