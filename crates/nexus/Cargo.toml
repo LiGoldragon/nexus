@@ -28,7 +28,7 @@ ethos-zero = { git = "https://github.com/LiGoldragon/ethos-zero", rev = "b97d952
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1.53.1", default-features = false, features = ["sync", "rt", "macros"] }
+tokio = { version = "1.53.1", default-features = false, features = ["sync", "rt", "rt-multi-thread", "macros", "time"] }
 
 [lints.rust]
 unsafe_code = "forbid"

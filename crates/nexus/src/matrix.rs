@@ -4,7 +4,7 @@
 //! this module. The only handwritten Matrix message is the private `Pull`
 //! used by subscription streams; it is not a domain envelope.
 
-use std::marker::PhantomData;
+use std::{marker::PhantomData, num::NonZeroUsize};
 
 use kameo::{
     actor::{Actor, ActorRef, Spawn},
@@ -16,6 +16,7 @@ use crate::{
     Capacity, CapacityRefusal, Reached,
     publisher::{Publisher, checked_capacity},
 };
+use signal::Following;
 
 /// What a generated record family supplies to its Matrix actor.
 ///
@@ -23,13 +24,16 @@ use crate::{
 /// contract. Matrix is started on Kameo's dedicated blocking thread, remains
 /// the only owner of the backend, and adopts only the exact record returned by
 /// a successful commit.
-pub trait Memorizable: Clone + Send + Sync + 'static {
-    type Change: Clone + Send + Sync + 'static;
+pub trait Memorizable: Following + Clone + Send + Sync + 'static {
     type Backend: Send + 'static;
     type Refusal: ReplyError;
 
     fn load(backend: &mut Self::Backend) -> Result<Self, Self::Refusal>;
     fn commit(backend: &mut Self::Backend, change: &Self::Change) -> Result<Self, Self::Refusal>;
+
+    /// Makes the subscription change from precisely the durable record that
+    /// commit returned, never from a pre-commit request.
+    fn committed_change(record: Self) -> Self::Change;
 }
 
 /// A cursor private to a live subscription; never a wire value.
@@ -68,19 +72,41 @@ pub(crate) enum PullReply<Record: Memorizable> {
     Current,
 }
 
+/// A positive bound for one Matrix pull reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PullCount(NonZeroUsize);
+
+impl PullCount {
+    pub const ONE: Self = Self(NonZeroUsize::MIN);
+
+    pub const fn new(count: NonZeroUsize) -> Self {
+        Self(count)
+    }
+
+    pub(crate) const fn get(self) -> usize {
+        self.0.get()
+    }
+}
+
 /// Checked arguments for beginning a Matrix actor.
 pub struct MatrixStart<Record: Memorizable> {
     backend: Record::Backend,
     capacity: Capacity,
+    pull_count: PullCount,
     record: PhantomData<fn() -> Record>,
 }
 
 impl<Record: Memorizable> MatrixStart<Record> {
-    pub fn new(backend: Record::Backend, capacity: Capacity) -> Result<Self, CapacityRefusal> {
+    pub fn new(
+        backend: Record::Backend,
+        capacity: Capacity,
+        pull_count: PullCount,
+    ) -> Result<Self, CapacityRefusal> {
         checked_capacity(capacity)?;
         Ok(Self {
             backend,
             capacity,
+            pull_count,
             record: PhantomData,
         })
     }
@@ -102,13 +128,9 @@ impl<Record: Memorizable> Matrix<Record> {
     /// Durably commit `change`, then adopt and publish exactly the returned
     /// record. A refusal changes neither the standing record nor history.
     pub fn change(&mut self, change: &Record::Change) -> Result<Reached, Record::Refusal> {
-        let record = Record::commit(
-            self.backend
-                .as_mut()
-                .expect("Matrix owns its backend while it runs"),
-            change,
-        )?;
-        Ok(self.publisher.publish(record, change.clone()))
+        let record = Record::commit(&mut self.backend, change)?;
+        let change = Record::committed_change(record);
+        Ok(self.publisher.publish(change))
     }
 
     /// Returns the exact record Matrix adopted from load or commit.
@@ -145,8 +167,288 @@ impl<Record: Memorizable> Actor for Matrix<Record> {
     async fn on_start(args: Self::Args, actor_ref: ActorRef<Self>) -> Result<Self, Self::Error> {
         let mut backend = args.backend;
         let record = Record::load(&mut backend)?;
-        let publisher = Publisher::new(record, args.capacity, actor_ref.downgrade())
-            .expect("MatrixStart checked publisher capacity");
+        let publisher = Publisher::new(
+            record,
+            args.capacity,
+            args.pull_count,
+            actor_ref.downgrade(),
+        )
+        .expect("MatrixStart checked publisher capacity");
         Ok(Self { backend, publisher })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    };
+    use std::time::Duration;
+
+    use futures_util::StreamExt;
+    use signal::Frame;
+
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct Entry {
+        key: u32,
+        value: Option<u32>,
+    }
+
+    impl Following for Entry {
+        type Change = Self;
+
+        fn after(_: Self, change: Self::Change) -> Self {
+            change
+        }
+    }
+
+    #[derive(Clone)]
+    struct Backend {
+        durable: Arc<AtomicU32>,
+    }
+
+    impl Backend {
+        fn entry(&self) -> Entry {
+            match self.durable.load(Ordering::SeqCst) {
+                0 => entry(1, None),
+                stored => entry(1, Some(stored - 1)),
+            }
+        }
+    }
+
+    impl Memorizable for Entry {
+        type Backend = Backend;
+        type Refusal = io::Error;
+
+        fn load(backend: &mut Self::Backend) -> Result<Self, Self::Refusal> {
+            Ok(backend.entry())
+        }
+
+        fn commit(
+            backend: &mut Self::Backend,
+            change: &Self::Change,
+        ) -> Result<Self, Self::Refusal> {
+            if change.key == 0 {
+                return Err(io::Error::other("refused"));
+            }
+            let committed = Self {
+                key: change.key,
+                value: change.value.map(|value| value + 100),
+            };
+            backend.durable.store(
+                committed.value.map_or(0, |value| value + 1),
+                Ordering::SeqCst,
+            );
+            Ok(committed)
+        }
+
+        fn committed_change(record: Self) -> Self::Change {
+            record
+        }
+    }
+
+    struct Change(Entry);
+    struct Open;
+    struct Resize(Capacity);
+    struct Read;
+
+    impl Message<Change> for Matrix<Entry> {
+        type Reply = bool;
+
+        async fn handle(
+            &mut self,
+            change: Change,
+            _context: &mut Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            self.change(&change.0).is_ok()
+        }
+    }
+
+    impl Message<Open> for Matrix<Entry> {
+        type Reply = signal::Stream<Entry, Entry>;
+
+        async fn handle(
+            &mut self,
+            _: Open,
+            _context: &mut Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            self.open()
+        }
+    }
+
+    impl Message<Resize> for Matrix<Entry> {
+        type Reply = bool;
+
+        async fn handle(
+            &mut self,
+            resize: Resize,
+            _context: &mut Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            self.resize(resize.0).is_ok()
+        }
+    }
+
+    impl Message<Read> for Matrix<Entry> {
+        type Reply = Entry;
+
+        async fn handle(
+            &mut self,
+            _: Read,
+            _context: &mut Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            self.records()
+        }
+    }
+
+    fn entry(key: u32, value: Option<u32>) -> Entry {
+        Entry { key, value }
+    }
+
+    async fn matrix_with(
+        backend: Backend,
+        capacity: i64,
+        pull_count: usize,
+    ) -> ActorRef<Matrix<Entry>> {
+        let pull_count = PullCount::new(
+            std::num::NonZeroUsize::new(pull_count).expect("test pull count is positive"),
+        );
+        let actor = Matrix::start(
+            MatrixStart::new(backend, Capacity(capacity), pull_count)
+                .expect("test capacity is valid"),
+        );
+        actor.wait_for_startup().await;
+        actor
+    }
+
+    async fn matrix(capacity: i64, pull_count: usize) -> ActorRef<Matrix<Entry>> {
+        matrix_with(
+            Backend {
+                durable: Arc::new(AtomicU32::new(1)),
+            },
+            capacity,
+            pull_count,
+        )
+        .await
+    }
+
+    async fn change(actor: &ActorRef<Matrix<Entry>>, requested: Entry) -> bool {
+        actor.ask(Change(requested)).await.expect("Matrix is live")
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn commits_publish_the_exact_canonical_record_and_confirmed_removal() {
+        let actor = matrix(8, 2).await;
+        let mut stream = actor.ask(Open).await.expect("open");
+        assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+
+        assert!(change(&actor, entry(1, Some(7))).await);
+        assert_eq!(
+            stream.next().await,
+            Some(Frame::Changed(entry(1, Some(107))))
+        );
+        assert_eq!(actor.ask(Read).await.expect("read"), entry(1, Some(107)));
+
+        assert!(change(&actor, entry(1, None)).await);
+        assert_eq!(stream.next().await, Some(Frame::Changed(entry(1, None))));
+        assert_eq!(actor.ask(Read).await.expect("read"), entry(1, None));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn restart_loads_the_exact_durable_record() {
+        let backend = Backend {
+            durable: Arc::new(AtomicU32::new(1)),
+        };
+        let first = matrix_with(backend.clone(), 2, 1).await;
+        assert!(change(&first, entry(1, Some(9))).await);
+        first.kill();
+        drop(first);
+
+        let restarted = matrix_with(backend, 2, 1).await;
+        let mut stream = restarted.ask(Open).await.expect("open");
+        assert_eq!(
+            stream.next().await,
+            Some(Frame::Opened(entry(1, Some(109))))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn refusal_does_not_adopt_or_publish_a_request() {
+        let actor = matrix(8, 1).await;
+        let mut stream = actor.ask(Open).await.expect("open");
+        assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+
+        assert!(!change(&actor, entry(0, Some(99))).await);
+        assert_eq!(actor.ask(Read).await.expect("read"), entry(1, Some(0)));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), stream.next())
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn slow_reader_lags_without_delaying_a_prompt_reader() {
+        let actor = matrix(2, 1).await;
+        let mut slow = actor.ask(Open).await.expect("open slow");
+        let mut prompt = actor.ask(Open).await.expect("open prompt");
+        assert_eq!(prompt.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+
+        for value in 1..=100 {
+            assert!(change(&actor, entry(1, Some(value))).await);
+            assert_eq!(
+                prompt.next().await,
+                Some(Frame::Changed(entry(1, Some(value + 100))))
+            );
+        }
+        assert_eq!(slow.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+        assert_eq!(slow.next().await, Some(Frame::Lagged(entry(1, Some(200)))));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn growth_preserves_retained_backlog_and_shrink_repairs_it() {
+        let actor = matrix(2, 2).await;
+        let mut carried = actor.ask(Open).await.expect("open carried");
+        let mut behind = actor.ask(Open).await.expect("open behind");
+        assert_eq!(carried.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+        for value in 1..=2 {
+            assert!(change(&actor, entry(1, Some(value))).await);
+        }
+        assert!(actor.ask(Resize(Capacity(8))).await.expect("resize"));
+        for value in 3..=8 {
+            assert!(change(&actor, entry(1, Some(value))).await);
+        }
+        assert_eq!(
+            carried.next().await,
+            Some(Frame::Changed(entry(1, Some(101))))
+        );
+        assert_eq!(
+            carried.next().await,
+            Some(Frame::Changed(entry(1, Some(102))))
+        );
+
+        assert!(actor.ask(Resize(Capacity(2))).await.expect("resize"));
+        assert_eq!(behind.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+        assert_eq!(
+            behind.next().await,
+            Some(Frame::Lagged(entry(1, Some(108))))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stream_only_holds_a_weak_owner_port() {
+        let actor = matrix(2, 1).await;
+        let mut stream = actor.ask(Open).await.expect("open");
+        drop(actor);
+        assert_eq!(stream.next().await, Some(Frame::Opened(entry(1, Some(0)))));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), stream.next())
+                .await
+                .expect("stream closes after owner release"),
+            None
+        );
     }
 }

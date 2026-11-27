@@ -22,6 +22,6 @@ mod situation;
 pub use authority::{Permissive, SocketAuthority};
 pub use configuration::{Configurable, ConfigurationState, ConfigurationTransitionError};
 pub use generated::{Capacity, CapacityRefusal, Publishing, Reached, Subscribable};
-pub use matrix::{Matrix, MatrixStart, Memorizable};
+pub use matrix::{Matrix, MatrixStart, Memorizable, PullCount};
 pub use relocation::{Relocated, Relocating, Relocation};
 pub use situation::{Bearing, Identifying, Situated, Situating, Situation, StoreIdentity};

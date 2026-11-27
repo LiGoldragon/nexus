@@ -11,16 +11,13 @@ use std::pin::Pin;
 
 use futures_util::stream::{self, StreamExt};
 use kameo::actor::WeakActorRef;
-use signal::Frame;
+use signal::{Following, Frame};
 use tokio::sync::watch;
 
 use crate::{
     Capacity, CapacityRefusal, Reached,
-    matrix::{Matrix, Memorizable, Position, Pull, PullReply},
+    matrix::{Matrix, Memorizable, Position, Pull, PullCount, PullReply},
 };
-
-/// The maximum retained changes one pull copies from the Matrix actor.
-const PULL_BATCH: usize = 32;
 
 /// The Matrix-owned standing record and bounded change history.
 pub struct Publisher<Record: Memorizable> {
@@ -28,6 +25,7 @@ pub struct Publisher<Record: Memorizable> {
     record: Record,
     kept: VecDeque<(Position, Record::Change)>,
     capacity: usize,
+    pull_count: PullCount,
     wake: watch::Sender<()>,
     pull: WeakActorRef<Matrix<Record>>,
 }
@@ -38,6 +36,7 @@ pub(crate) struct Registration<Record: Memorizable> {
     pub(crate) record: Record,
     pub(crate) wake: watch::Receiver<()>,
     pub(crate) pull: WeakActorRef<Matrix<Record>>,
+    pub(crate) pull_count: PullCount,
 }
 
 pub(crate) fn checked_capacity(capacity: Capacity) -> Result<usize, CapacityRefusal> {
@@ -52,6 +51,7 @@ impl<Record: Memorizable> Publisher<Record> {
     pub(crate) fn new(
         record: Record,
         capacity: Capacity,
+        pull_count: PullCount,
         pull: WeakActorRef<Matrix<Record>>,
     ) -> Result<Self, CapacityRefusal> {
         let (wake, _) = watch::channel(());
@@ -60,6 +60,7 @@ impl<Record: Memorizable> Publisher<Record> {
             record,
             kept: VecDeque::new(),
             capacity: checked_capacity(capacity)?,
+            pull_count,
             wake,
             pull,
         })
@@ -69,9 +70,9 @@ impl<Record: Memorizable> Publisher<Record> {
         self.record.clone()
     }
 
-    pub(crate) fn publish(&mut self, record: Record, change: Record::Change) -> Reached {
+    pub(crate) fn publish(&mut self, change: Record::Change) -> Reached {
         self.position = self.position.next();
-        self.record = record;
+        self.record = Record::after(self.record.clone(), change.clone());
         if self.kept.len() == self.capacity {
             self.kept.pop_front();
         }
@@ -96,6 +97,7 @@ impl<Record: Memorizable> Publisher<Record> {
             pending: VecDeque::new(),
             wake: registration.wake,
             pull: registration.pull,
+            pull_count: registration.pull_count,
         };
         let following = stream::unfold(cursor, Cursor::advance);
         let frames: Pin<
@@ -139,6 +141,7 @@ impl<Record: Memorizable> Publisher<Record> {
             record: self.record.clone(),
             wake: self.wake.subscribe(),
             pull: self.pull.clone(),
+            pull_count: self.pull_count,
         }
     }
 
@@ -152,6 +155,7 @@ struct Cursor<Record: Memorizable> {
     pending: VecDeque<Record::Change>,
     wake: watch::Receiver<()>,
     pull: WeakActorRef<Matrix<Record>>,
+    pull_count: PullCount,
 }
 
 impl<Record: Memorizable> Cursor<Record> {
@@ -162,7 +166,7 @@ impl<Record: Memorizable> Cursor<Record> {
             }
             let actor = self.pull.upgrade()?;
             match actor
-                .ask(Pull::after(self.position, PULL_BATCH))
+                .ask(Pull::after(self.position, self.pull_count.get()))
                 .await
                 .ok()?
             {
