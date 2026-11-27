@@ -73,7 +73,7 @@ pub(crate) struct PublisherRead;
 pub(crate) struct PublisherResize(pub(crate) Capacity);
 
 /// There is no public or unbound Publisher construction path.
-pub struct PublisherStart<State, Change> {
+pub(crate) struct PublisherStart<State, Change> {
     state: State,
     capacity: ValidatedCapacity,
     pull_count: PullCount,
