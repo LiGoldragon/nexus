@@ -57,7 +57,7 @@ impl TransportBounded for Bounds {
 }
 
 #[derive(Clone)]
-struct CounterNexus;
+struct CounterNexus(Arc<dyn Fn() -> Frames + Send + Sync>);
 
 /// A Nexus's meta side: its one setting, and the subscriptions following it.
 #[derive(Default)]
@@ -154,16 +154,7 @@ impl PublicServing for CounterNexus {
     ) -> Reply<Response, u32, u32> {
         match input {
             Query::Count(count) | Query::Set(count) => Reply::Once(Response::Counted(count + 1)),
-            Query::Follow => {
-                let frames = futures_util::stream::iter::<[signal::Frame<u32, u32>; 2]>([
-                    signal::Frame::Opened(0),
-                    signal::Frame::Changed(1),
-                ]);
-                Reply::Subscribed(signal::Stream::from(Box::pin(frames)
-                    as std::pin::Pin<
-                        Box<dyn futures_util::Stream<Item = signal::Frame<u32, u32>> + Send>,
-                    >))
-            }
+            Query::Follow => Reply::Subscribed(signal::Stream::from((self.0)())),
         }
     }
 
@@ -282,7 +273,12 @@ fn the_public_socket_answers_once_or_with_every_frame_then_ends_the_exchange() {
     runtime.spawn(PublicConnection::<CounterNexus>::serve(
         server,
         (),
-        CounterNexus,
+        CounterNexus(Arc::new(|| {
+            Box::pin(futures_util::stream::iter([
+                signal::Frame::Opened(0),
+                signal::Frame::Changed(1),
+            ]))
+        })),
         Arc::new(Bounds),
     ));
     let mut querying = greeted(client);
@@ -305,4 +301,61 @@ fn the_public_socket_answers_once_or_with_every_frame_then_ends_the_exchange() {
         Some(Delivery::End(ending)) => assert_eq!(ending, signal::Ending::completed(following)),
         other => panic!("the finished stream ends its exchange, got {other:?}"),
     }
+}
+
+#[test]
+fn abandoning_before_a_subscription_answer_drops_its_stream_without_disconnecting() {
+    use futures_util::StreamExt;
+    use nexus_exchange::ValueWriting;
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+
+    let bound = Duration::from_secs(5);
+    let capacity = Bounds.frame_capacity();
+    let runtime = runtime();
+    let (server, client) = std::os::unix::net::UnixStream::pair().unwrap();
+    let cancelling = client.try_clone().unwrap();
+    let (resume, held) = channel::<Frames>();
+    let held = Mutex::new(held);
+    runtime.spawn(PublicConnection::<CounterNexus>::serve(
+        server,
+        (),
+        CounterNexus(Arc::new(move || {
+            held.lock().unwrap().recv_timeout(bound).unwrap()
+        })),
+        Arc::new(Bounds),
+    ));
+    let mut querying = QueryingConnection::<Query, Response>::greeted(
+        client,
+        Patience::Until(std::time::Instant::now() + bound),
+        capacity,
+    )
+    .unwrap();
+    let waiting = querying.open(Query::Follow).unwrap();
+    cancelling
+        .write_value(
+            &signal::Dispatch::<Query>::Abandon(waiting),
+            bound,
+            capacity,
+        )
+        .unwrap();
+
+    // The server reads dispatches in order. Its answer to this later request
+    // proves it processed Abandon before we let Follow return a stream.
+    let fence = querying.open(Query::Count(1)).unwrap();
+    assert_eq!(answer(querying.delivery().unwrap()), Response::Counted(2));
+    ended(&mut querying, fence);
+
+    let (lifetime, dropped) = channel::<()>();
+    let stream = futures_util::stream::pending().inspect(move |_| {
+        let _ = &lifetime;
+    });
+    resume.send(Box::pin(stream)).unwrap();
+    assert_eq!(
+        dropped.recv_timeout(bound),
+        Err(RecvTimeoutError::Disconnected)
+    );
+
+    let next = querying.open(Query::Count(2)).unwrap();
+    assert_eq!(answer(querying.delivery().unwrap()), Response::Counted(3));
+    ended(&mut querying, next);
 }

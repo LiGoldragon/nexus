@@ -99,20 +99,72 @@ pub trait PublicServing: Clone + Send + Sync + 'static {
 /// at a time, within the configured transport timeout.
 pub struct PublicConnection<Nexus: PublicServing> {
     writing: tokio::sync::Mutex<tokio::net::unix::OwnedWriteHalf>,
-    ledger: Mutex<ExchangeLedger>,
-    /// The subscriptions open on this connection, or `None` once the
-    /// connection has ended.
-    subscriptions: Mutex<Option<Vec<CarriedSubscription>>>,
+    /// Admission and cancellation have one lifetime, including the time
+    /// between opening an exchange and learning that its answer is a stream.
+    exchanges: Mutex<Option<OpenExchanges>>,
     /// Set once the connection ends, which wakes its reading.
     ended: tokio::sync::watch::Sender<bool>,
     authority: Nexus::Authority,
     caller: Caller,
 }
 
-/// A subscription open on an exchange of a connection.
-struct CarriedSubscription {
+/// The cancellation handle belongs to this opening, not to its reusable wire id.
+#[derive(Clone)]
+struct OpenExchange {
     exchange: ExchangeId,
     closing: Arc<SubscriptionClosing>,
+}
+
+#[derive(Default)]
+struct OpenExchanges {
+    ledger: ExchangeLedger,
+    openings: Vec<OpenExchange>,
+}
+
+impl OpenExchanges {
+    fn admit(&mut self, exchange: ExchangeId) -> Result<OpenExchange, ExchangeFault> {
+        self.ledger.admit(exchange)?;
+        let opening = OpenExchange {
+            exchange,
+            closing: Arc::new(SubscriptionClosing::default()),
+        };
+        self.openings.push(opening.clone());
+        Ok(opening)
+    }
+
+    fn abandon(&mut self, exchange: ExchangeId) -> Result<(), ExchangeFault> {
+        self.ledger.release(exchange)?;
+        self.openings.retain(|opening| {
+            if opening.exchange == exchange {
+                opening.closing.close(Closing::Abandoned);
+                false
+            } else {
+                true
+            }
+        });
+        Ok(())
+    }
+
+    /// A late answer cannot conclude a newer use of the same wire id.
+    fn finish(&mut self, opening: &OpenExchange) -> bool {
+        let Some(at) = self
+            .openings
+            .iter()
+            .position(|active| Arc::ptr_eq(&active.closing, &opening.closing))
+        else {
+            return false;
+        };
+        self.openings.swap_remove(at);
+        self.ledger.release(opening.exchange).is_ok()
+    }
+}
+
+impl Drop for OpenExchanges {
+    fn drop(&mut self) {
+        for opening in &self.openings {
+            opening.closing.close(Closing::Abandoned);
+        }
+    }
 }
 
 pub trait ConnectionServing {
@@ -165,8 +217,7 @@ where
         let (mut reading, writing) = stream.into_split();
         let connection = Arc::new(Self {
             writing: tokio::sync::Mutex::new(writing),
-            ledger: Mutex::new(ExchangeLedger::default()),
-            subscriptions: Mutex::new(Some(Vec::new())),
+            exchanges: Mutex::new(Some(OpenExchanges::default())),
             ended: tokio::sync::watch::Sender::new(false),
             authority,
             caller,
@@ -211,11 +262,14 @@ where
                 {
                     return Continuation::Ended;
                 }
-                let _ = self
-                    .ledger
+                if let Some(exchanges) = self
+                    .exchanges
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
-                    .greet();
+                    .as_mut()
+                {
+                    let _ = exchanges.ledger.greet();
+                }
                 Continuation::Going
             }
             Ok(_) => {
@@ -298,20 +352,25 @@ where
     ) -> Continuation {
         let exchange = opening.exchange;
         let admitted = self
-            .ledger
+            .exchanges
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .admit(exchange);
-        if let Err(fault) = admitted {
-            let ending = Ending::faulted(exchange, fault);
-            if ending.is_connection_wide() {
-                return self.faulted(ending, &configuration).await;
+            .as_mut()
+            .map(|exchanges| exchanges.admit(exchange));
+        let active = match admitted {
+            None => return Continuation::Ended,
+            Some(Ok(active)) => active,
+            Some(Err(fault)) => {
+                let ending = Ending::faulted(exchange, fault);
+                if ending.is_connection_wide() {
+                    return self.faulted(ending, &configuration).await;
+                }
+                return match self.deliver(Delivery::End(ending), &configuration).await {
+                    Ok(()) => Continuation::Going,
+                    Err(_) => Continuation::Ended,
+                };
             }
-            return match self.deliver(Delivery::End(ending), &configuration).await {
-                Ok(()) => Continuation::Going,
-                Err(_) => Continuation::Ended,
-            };
-        }
+        };
         // The authority is the connection's: the Nexus admits every exchange
         // under it again, and an exchange it does not admit ends the
         // connection unanswered.
@@ -321,7 +380,7 @@ where
         };
         tokio::spawn(Arc::clone(self).exchanged(
             nexus.clone(),
-            exchange,
+            active,
             grant,
             input,
             configuration,
@@ -334,7 +393,7 @@ where
     async fn exchanged(
         self: Arc<Self>,
         nexus: Nexus,
-        exchange: ExchangeId,
+        opening: OpenExchange,
         grant: Nexus::Grant,
         input: Nexus::Input,
         configuration: Arc<Nexus::Configuration>,
@@ -346,8 +405,8 @@ where
             tokio::task::spawn_blocking(move || answering.answer(attempting, input, attempted))
                 .await;
         match answer {
-            Ok(Reply::Once(output)) => self.answer(exchange, output, &configuration).await,
-            Ok(Reply::Subscribed(stream)) => self.subscribed(&nexus, exchange, grant, stream).await,
+            Ok(Reply::Once(output)) => self.answer(&opening, output, &configuration).await,
+            Ok(Reply::Subscribed(stream)) => self.subscribed(&nexus, &opening, grant, stream).await,
             Err(error) => {
                 eprintln!(
                     "{} public attempt failed: {error}",
@@ -363,17 +422,18 @@ where
     async fn subscribed(
         self: &Arc<Self>,
         nexus: &Nexus,
-        exchange: ExchangeId,
+        opening: &OpenExchange,
         grant: Nexus::Grant,
         stream: signal::Stream<Nexus::State, Nexus::Change>,
     ) {
-        let closing = Arc::new(SubscriptionClosing::default());
-        if !nexus.carried(&grant, &closing) {
+        if !opening.closing.is_open() {
+            return;
+        }
+        if !nexus.carried(&grant, &opening.closing) {
             self.end().await;
             return;
         }
-        self.carry(exchange, &closing);
-        self.follow(nexus, exchange, stream, closing).await;
+        self.follow(nexus, opening, stream).await;
     }
 
     /// Sends each frame of the stream as one answer on its exchange, until
@@ -381,15 +441,14 @@ where
     async fn follow(
         &self,
         nexus: &Nexus,
-        exchange: ExchangeId,
+        opening: &OpenExchange,
         mut stream: signal::Stream<Nexus::State, Nexus::Change>,
-        closing: Arc<SubscriptionClosing>,
     ) {
         use futures_util::StreamExt;
         let concluded = loop {
             let frame = tokio::select! {
                 biased;
-                closed = closing.closed() => break closed,
+                closed = opening.closing.closed() => break closed,
                 frame = stream.next() => frame,
             };
             let Some(frame) = frame else {
@@ -399,12 +458,12 @@ where
                 break Closing::Withdrawn;
             };
             let output = Nexus::subscribed(frame);
-            if self.stream(exchange, output, &configuration).await.is_err() {
+            if self.stream(opening, output, &configuration).await.is_err() {
                 break Closing::Withdrawn;
             }
         };
         drop(stream);
-        self.conclude(exchange, concluded, nexus).await;
+        self.conclude(opening, concluded, nexus).await;
     }
 
     async fn abandoned(
@@ -413,18 +472,15 @@ where
         configuration: &Nexus::Configuration,
     ) -> Continuation {
         let released = self
-            .ledger
+            .exchanges
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .release(exchange);
+            .as_mut()
+            .map(|exchanges| exchanges.abandon(exchange));
         match released {
-            Ok(_) => {
-                if let Some(closing) = self.withdrawn(exchange) {
-                    closing.close(Closing::Abandoned);
-                }
-                Continuation::Going
-            }
-            Err(fault) => {
+            None => Continuation::Ended,
+            Some(Ok(())) => Continuation::Going,
+            Some(Err(fault)) => {
                 let ending = Ending::faulted(exchange, fault);
                 if ending.is_connection_wide() {
                     return self.faulted(ending, configuration).await;
@@ -442,18 +498,14 @@ where
     /// meanwhile is not answered.
     async fn answer(
         &self,
-        exchange: ExchangeId,
+        opening: &OpenExchange,
         output: Nexus::Output,
         configuration: &Nexus::Configuration,
     ) {
-        let released = self
-            .ledger
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .release(exchange);
-        if released.is_err() {
+        if !self.finish(opening) {
             return;
         }
+        let exchange = opening.exchange;
         let delivered = match self
             .deliver(Self::answered(exchange, output), configuration)
             .await
@@ -472,58 +524,32 @@ where
     /// Sends one more answer on a subscription's exchange.
     async fn stream(
         &self,
-        exchange: ExchangeId,
+        opening: &OpenExchange,
         output: Nexus::Output,
         configuration: &Nexus::Configuration,
     ) -> Result<(), ExchangeError> {
-        let bears = self
-            .ledger
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .bears(exchange);
-        if !bears {
+        if !opening.closing.is_open() {
             return Ok(());
         }
-        self.deliver(Self::answered(exchange, output), configuration)
+        self.deliver(Self::answered(opening.exchange, output), configuration)
             .await
     }
 
-    /// Records a subscription on its exchange. A connection that has already
-    /// ended abandons it at once.
-    fn carry(&self, exchange: ExchangeId, closing: &Arc<SubscriptionClosing>) {
-        match self
-            .subscriptions
+    fn finish(&self, opening: &OpenExchange) -> bool {
+        self.exchanges
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .as_mut()
-        {
-            Some(subscriptions) => subscriptions.push(CarriedSubscription {
-                exchange,
-                closing: Arc::clone(closing),
-            }),
-            None => closing.close(Closing::Abandoned),
+            .is_some_and(|exchanges| exchanges.finish(opening))
+    }
+
+    /// A stream that finished ends its exchange Completed. Withdrawing the
+    /// grant of a still-active subscription ends the connection.
+    async fn conclude(&self, opening: &OpenExchange, closing: Closing, nexus: &Nexus) {
+        if !self.finish(opening) {
+            return;
         }
-    }
-
-    fn withdrawn(&self, exchange: ExchangeId) -> Option<Arc<SubscriptionClosing>> {
-        let mut subscriptions = self.subscriptions.lock().unwrap_or_else(|p| p.into_inner());
-        let subscriptions = subscriptions.as_mut()?;
-        let at = subscriptions
-            .iter()
-            .position(|carried| carried.exchange == exchange)?;
-        Some(subscriptions.remove(at).closing)
-    }
-
-    /// Concludes a subscription as its closing says: a stream that finished
-    /// ends its exchange Completed, and a subscriber whose authority is gone
-    /// has its connection closed.
-    async fn conclude(&self, exchange: ExchangeId, closing: Closing, nexus: &Nexus) {
-        self.withdrawn(exchange);
-        let released = self
-            .ledger
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .release(exchange);
+        let exchange = opening.exchange;
         match closing {
             Closing::Abandoned => {}
             Closing::Finished => {
@@ -531,7 +557,7 @@ where
                     return self.end().await;
                 };
                 let ending = Delivery::End(Ending::completed(exchange));
-                if released.is_ok() && self.deliver(ending, &configuration).await.is_err() {
+                if self.deliver(ending, &configuration).await.is_err() {
                     self.end().await;
                 }
             }
@@ -571,15 +597,44 @@ where
     /// reading stops and the peer reads the end of the stream.
     async fn end(&self) {
         use tokio::io::AsyncWriteExt;
-        let carried = self
-            .subscriptions
+        self.exchanges
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .take();
-        for carried in carried.into_iter().flatten() {
-            carried.closing.close(Closing::Abandoned);
-        }
         self.ended.send_replace(true);
         let _ = self.writing.lock().await.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abandoning_a_pending_answer_closes_only_that_opening() {
+        let mut exchanges = OpenExchanges::default();
+        exchanges.ledger.greet().unwrap();
+        let id = ExchangeId(1);
+        let pending = exchanges.admit(id).unwrap();
+        exchanges.abandon(id).unwrap();
+        let next = exchanges.admit(id).unwrap();
+
+        assert!(!pending.closing.is_open());
+        assert!(!exchanges.finish(&pending));
+        assert!(next.closing.is_open());
+        assert!(exchanges.finish(&next));
+    }
+
+    #[test]
+    fn abandoning_a_carried_stream_notifies_its_existing_watcher() {
+        let mut exchanges = OpenExchanges::default();
+        exchanges.ledger.greet().unwrap();
+        let carried = exchanges.admit(ExchangeId(1)).unwrap();
+        let watching = carried.closing.closed();
+        exchanges.abandon(carried.exchange).unwrap();
+        assert!(matches!(
+            futures_util::FutureExt::now_or_never(watching),
+            Some(Closing::Abandoned)
+        ));
     }
 }

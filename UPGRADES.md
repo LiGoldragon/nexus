@@ -1,5 +1,11 @@
 # Upgrades
 
+## nexus-serving 0.3.1 — abandoned exchanges cancel pending subscriptions
+
+When a peer abandons an exchange before its subscription answer returns, the
+serving connection now cancels that subscription as well. There is no contract
+or store-format change.
+
 ## nexus-exchange, nexus-querying and nexus-serving 0.3.0 — the meta socket serves a stream, the Memory file is named from Named
 
 **The meta socket serves a stream.** A meta connection is served on the
