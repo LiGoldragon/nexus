@@ -2,7 +2,12 @@ Library
 []
 [ Capacity.Integer
   Reached.Integer
-  CapacityRefusal.[ Zero Negative ] ]
+  CapacityRefusal.[ Zero Negative ]
+  Rejection.[ Unadmitted Undecodable ]
+  Unobserved.[
+    Unsubmitted
+    Rejected.Rejection
+    Unanswered ] ]
 [ Subscribable.{ []
                  [ State Change ]
                  []

@@ -1007,7 +1007,7 @@ rec {
       };
       "nexus" = rec {
         crateName = "nexus";
-        version = "0.9.0";
+        version = "0.11.0";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/nexus; };
         dependencies = [
@@ -1072,7 +1072,7 @@ rec {
       };
       "nexus-exchange" = rec {
         crateName = "nexus-exchange";
-        version = "0.3.0";
+        version = "0.6.0";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/exchange; };
         libName = "nexus_exchange";
@@ -1119,7 +1119,7 @@ rec {
       };
       "nexus-querying" = rec {
         crateName = "nexus-querying";
-        version = "0.3.0";
+        version = "0.6.0";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/querying; };
         libName = "nexus_querying";
@@ -1144,7 +1144,7 @@ rec {
       };
       "nexus-serving" = rec {
         crateName = "nexus-serving";
-        version = "0.3.0";
+        version = "0.6.0";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/serving; };
         libName = "nexus_serving";
@@ -1170,6 +1170,10 @@ rec {
             name = "mio";
             packageId = "mio";
             features = [ "log" ];
+          }
+          {
+            name = "nexus";
+            packageId = "nexus";
           }
           {
             name = "nexus-exchange";
@@ -1218,7 +1222,7 @@ rec {
           }
         ];
         features = {
-          "datom" = [ "dep:datom-codec" "dep:protos" "nexus-exchange/datom" ];
+          "datom" = [ "dep:datom-codec" "dep:protos" "nexus/datom" "nexus-exchange/datom" ];
         };
         resolvedDefaultFeatures = [ "datom" "default" ];
       };

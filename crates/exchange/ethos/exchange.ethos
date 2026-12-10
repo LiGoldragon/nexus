@@ -14,14 +14,9 @@ Library
   FrameDeadlineMilliseconds.Integer
   FrameCapacityBytes.Integer
   RetryDelayMilliseconds.Integer
-  Admission.{ FrameDeadlineMilliseconds FrameCapacityBytes RetryDelayMilliseconds }
-  LaneFault.String
-  LaneFailure.[ Unsubmitted.LaneFault                  ; not sent whole: it did not happen
-                Declined.LaneFault                     ; refused by the translator unread or undone
-                Unanswered.LaneFault ] ]               ; sent, no answer read: it may have happened
+  Admission.{ FrameDeadlineMilliseconds FrameCapacityBytes RetryDelayMilliseconds } ]
 [ Named.[ name:[ ComponentName ]                       ; traits
           title:[ ComponentTitle ] ]
   SocketNaming.[ socket_names.[ SocketNames ] ]
-  MemoryNaming.[ memory_file.[ MemoryFile ] ]
-  LaneFailing.[ lane_failed:{ [ LaneFailure ] [ Self ] } ] ]  ; an emission outcome, failed on its lane
+  MemoryNaming.[ memory_file.[ MemoryFile ] ] ]
 [ ComponentName.[ SocketNaming MemoryNaming ] ]        ; associations

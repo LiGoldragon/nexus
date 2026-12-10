@@ -1,5 +1,39 @@
 # Upgrades
 
+## nexus 0.11.0, nexus-exchange, nexus-querying and nexus-serving 0.6.0 — an emission ends in its outcome or Unobserved
+
+The numbers pass over 0.10.0 and 0.4.0 and 0.5.0, which two unmerged
+branches (`loom-r98-nexus-serving-0.5`, `events-1cd583`) already carry.
+
+**Unobserved is the nexus crate's.** `crates/nexus/ethos/library.ethos`
+declares, as vision:nexus:1 has them,
+
+    Rejection.[ Unadmitted Undecodable ]
+    Unobserved.[ Unsubmitted Rejected.Rejection Unanswered ]
+
+and `nexus` exports both, so a Signal imports `nexus:[ Unobserved ]` and
+answers it as one of its outputs. `Unsubmitted`: no translator took the
+emission whole. `Rejected`: the translator refused it before the call,
+`Unadmitted` when it would not take it, `Undecodable` when it could not read
+it. In both, nothing was done. `Unanswered`: the connection ended before an
+outcome was read, and the call may have been made. None of them carries text.
+
+**The lane failure is gone.** `nexus-exchange` no longer declares
+`LaneFault`, `LaneFailure` or the trait `LaneFailing`, and `nexus-serving`
+no longer re-exports them; it re-exports `nexus::{Rejection, Unobserved}`.
+`Emitting::emit::<Emission, Outcome>` returns `Result<Outcome, Unobserved>`;
+the outcome is the Emission's own and bears no lane-failed variant. A
+`Failed` frame on the emission lane carries the Signal of a `Rejection`; one
+that does not restore, like an answer that does not restore, is
+`Unanswered`.
+
+To adopt: repin the four crates from this revision. Each Nexus's Emission
+outcome drops its `LaneFailed.LaneFailure` variant and its `LaneFailing`
+impl; where it emits, it takes `Result<Outcome, Unobserved>`, and where the
+Signal answers a caller, an `Unobserved` reaches him as the Signal's own
+`Unobserved` output. Its translator, on translator-serving 0.5.0, answers a
+refused emission with the Signal of its `Rejection`.
+
 ## nexus-exchange, nexus-querying and nexus-serving 0.3.0 — the meta socket serves a stream, the Memory file is named from Named
 
 **The meta socket serves a stream.** A meta connection is served on the

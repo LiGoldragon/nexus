@@ -5,8 +5,9 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use nexus::{Rejection, Unobserved};
+use nexus_exchange::DeadlineStream;
 use nexus_exchange::lane::{Frame, IdleLaneReading, Kind, Lane, LaneWriting};
-use nexus_exchange::{DeadlineStream, LaneFailing, LaneFailure, LaneFault};
 use signal::{ByteViewable, Restorable, Signal, Signalizable};
 
 /// The translator's public socket, which the Nexus's emissions go to.
@@ -21,22 +22,23 @@ impl From<PathBuf> for EmissionLane {
 }
 
 pub trait Emitting {
-    /// Sends one emission and returns its outcome: the request is written
-    /// whole within `timeout`, the answer may be long in coming and is then
-    /// read within `timeout`, each frame within `capacity`. A failed lane is
-    /// the outcome's own variant, [`LaneFailing::lane_failed`]: `Unsubmitted`
-    /// before the request was wholly written, and the effect did not happen;
-    /// `Declined` when the translator answered with a failure, before acting;
-    /// `Unanswered` when no answer was read, and it may have happened.
+    /// Sends one emission and returns its outcome, or how it went
+    /// unobserved: the request is written whole within `timeout`, the answer
+    /// may be long in coming and is then read within `timeout`, each frame
+    /// within `capacity`. [`Unobserved::Unsubmitted`]: no translator took the
+    /// emission whole. [`Unobserved::Rejected`]: the translator refused it
+    /// before the call. In both, nothing was done. [`Unobserved::Unanswered`]:
+    /// the connection ended before an outcome was read, and the call may
+    /// have been made.
     fn emit<Emission, Outcome>(
         &self,
         emission: &Emission,
         timeout: Duration,
         capacity: usize,
-    ) -> Outcome
+    ) -> Result<Outcome, Unobserved>
     where
         Emission: Signalizable,
-        Outcome: LaneFailing + rkyv::Archive,
+        Outcome: rkyv::Archive,
         Signal<Outcome>: Restorable<Outcome>;
 
     fn translator_socket(&self) -> &std::path::Path;
@@ -48,16 +50,14 @@ impl Emitting for EmissionLane {
         emission: &Emission,
         timeout: Duration,
         capacity: usize,
-    ) -> Outcome
+    ) -> Result<Outcome, Unobserved>
     where
         Emission: Signalizable,
-        Outcome: LaneFailing + rkyv::Archive,
+        Outcome: rkyv::Archive,
         Signal<Outcome>: Restorable<Outcome>,
     {
-        match self.submit(emission, timeout, capacity) {
-            Ok(response_stream) => response_stream.answer(timeout, capacity),
-            Err(fault) => Outcome::lane_failed(LaneFailure::Unsubmitted(fault)),
-        }
+        self.submit(emission, timeout, capacity)?
+            .answer(timeout, capacity)
     }
 
     fn translator_socket(&self) -> &std::path::Path {
@@ -73,17 +73,12 @@ impl EmissionLane {
         emission: &Emission,
         timeout: Duration,
         capacity: usize,
-    ) -> Result<UnixStream, LaneFault> {
-        let stream = UnixStream::connect(&self.translator_socket)
-            .map_err(|error| LaneFault(error.to_string()))?;
-        let response_stream = stream
-            .try_clone()
-            .map_err(|error| LaneFault(error.to_string()))?;
-        let mut output =
-            DeadlineStream::new(stream, timeout).map_err(|error| LaneFault(error.to_string()))?;
-        let request = emission
-            .signalize()
-            .map_err(|error| LaneFault(format!("{error:?}")))?;
+    ) -> Result<UnixStream, Unobserved> {
+        let unsubmitted = |_| Unobserved::Unsubmitted;
+        let stream = UnixStream::connect(&self.translator_socket).map_err(unsubmitted)?;
+        let response_stream = stream.try_clone().map_err(unsubmitted)?;
+        let mut output = DeadlineStream::new(stream, timeout).map_err(unsubmitted)?;
+        let request = emission.signalize().map_err(|_| Unobserved::Unsubmitted)?;
         output
             .write_lane_frame_witness(
                 &Frame {
@@ -93,46 +88,37 @@ impl EmissionLane {
                 },
                 capacity,
             )
-            .map_err(|failure| {
-                LaneFault(format!(
-                    "incomplete request submission after {} bytes: {:?}",
-                    failure.written, failure.error
-                ))
-            })?;
+            .map_err(|_| Unobserved::Unsubmitted)?;
         Ok(response_stream)
     }
 }
 
 /// The connection a wholly submitted emission is answered on.
 trait EmissionAnswerReading {
-    /// The outcome the translator answered with, or the lane's failure.
-    fn answer<Outcome>(self, timeout: Duration, capacity: usize) -> Outcome
+    /// The outcome the translator answered with, or how it went unobserved.
+    fn answer<Outcome>(self, timeout: Duration, capacity: usize) -> Result<Outcome, Unobserved>
     where
-        Outcome: LaneFailing + rkyv::Archive,
+        Outcome: rkyv::Archive,
         Signal<Outcome>: Restorable<Outcome>;
 }
 
 impl EmissionAnswerReading for UnixStream {
-    fn answer<Outcome>(self, timeout: Duration, capacity: usize) -> Outcome
+    fn answer<Outcome>(self, timeout: Duration, capacity: usize) -> Result<Outcome, Unobserved>
     where
-        Outcome: LaneFailing + rkyv::Archive,
+        Outcome: rkyv::Archive,
         Signal<Outcome>: Restorable<Outcome>,
     {
-        let unanswered =
-            |message: String| Outcome::lane_failed(LaneFailure::Unanswered(LaneFault(message)));
-        let body = match self.read_lane_frame_after_idle(timeout, capacity) {
-            Ok(Some(body)) => body,
-            Ok(None) => return unanswered("translator closed without an emission answer".into()),
-            Err(error) => return unanswered(format!("{error:?}")),
+        let Ok(Some(body)) = self.read_lane_frame_after_idle(timeout, capacity) else {
+            return Err(Unobserved::Unanswered);
         };
         match (body.lane, body.kind) {
             (Lane::EmissionSignal, Kind::Answered) => Signal::<Outcome>::from(body.payload)
                 .restore()
-                .unwrap_or_else(|error| unanswered(format!("{error:?}"))),
-            (Lane::EmissionSignal, Kind::Failed) => Outcome::lane_failed(LaneFailure::Declined(
-                LaneFault(String::from_utf8_lossy(&body.payload).into_owned()),
-            )),
-            _ => unanswered("translator returned a non-answer emission frame".into()),
+                .map_err(|_| Unobserved::Unanswered),
+            (Lane::EmissionSignal, Kind::Failed) => Err(Signal::<Rejection>::from(body.payload)
+                .restore()
+                .map_or(Unobserved::Unanswered, Unobserved::Rejected)),
+            _ => Err(Unobserved::Unanswered),
         }
     }
 }

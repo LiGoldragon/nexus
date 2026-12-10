@@ -10,8 +10,8 @@
 //! beside which the translator carries its own; its public socket admits the
 //! paired translator and the peers the Nexus has bound. The
 //! Nexus sends each external effect to its translator on the emission lane,
-//! and a failure of that lane is the outcome's own variant, apart from what
-//! the world answered. A Nexus starts from the one [`NexusBootstrap`] frame
+//! and the emission ends in its own outcome or [`Unobserved`]: unsubmitted,
+//! rejected by the translator before the call, or unanswered. A Nexus starts from the one [`NexusBootstrap`] frame
 //! its pair launcher writes: its place, its admission, its paired
 //! translator's identity and the identifier of this run.
 //!
@@ -45,6 +45,7 @@ pub use generated::{Closing, Continuation, InstanceId, NexusBootstrap};
 pub use listener::{OwnedListener, SocketBinding};
 pub use listeners::{AcceptedPublic, Listeners, Listening, PeerAdmitting};
 pub use meta::{MetaAnswering, MetaConnection, MetaServing};
-pub use nexus_exchange::{LaneFailing, LaneFailure, LaneFault, SocketPaths};
+pub use nexus::{Rejection, Unobserved};
+pub use nexus_exchange::SocketPaths;
 pub use paired::{PairedPeer, PeerMatching};
 pub use public::{ConnectionServing, PublicConnection, PublicServing, Reply, TransportBounded};

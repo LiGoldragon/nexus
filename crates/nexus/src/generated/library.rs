@@ -20,6 +20,21 @@ pub enum CapacityRefusal {
     Negative,
 }
 #[rustfmt::skip]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "datom", derive(datom_codec::Datomizable, datom_codec::Composing))]
+pub enum Rejection {
+    Unadmitted,
+    Undecodable,
+}
+#[rustfmt::skip]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "datom", derive(datom_codec::Datomizable, datom_codec::Composing))]
+pub enum Unobserved {
+    Unsubmitted,
+    Rejected(Rejection),
+    Unanswered,
+}
+#[rustfmt::skip]
 pub trait Subscribable {
     type State;
     type Change;
