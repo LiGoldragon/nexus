@@ -1,5 +1,33 @@
 # Upgrades
 
+## nexus 0.12.0 and nexus-serving 0.7.0 — a Nexus keeps nobody out
+
+A Nexus runs for its owner and keeps nobody out; security is the host's,
+by its users, its kernel and the modes of the runtime directory a socket is
+made in (vision:nexus:0, "A Nexus keeps nobody out").
+
+- `nexus` drops `SocketAuthority` and `Permissive`, the socket authority
+  that admitted only the owning user on a privileged socket. No socket was
+  bound through it.
+- The meta socket serves every connection; it no longer refuses a peer that
+  is not the paired translator. `PeerMatching::require_peer` is gone.
+- The public socket serves every connection. `PeerAdmitting::peer` returns
+  `Self::Authority`, not `Option<Self::Authority>`: the authority of any
+  caller other than the paired translator, a peer the Nexus has bound or one
+  it has not. Nothing is "rejected unconfigured public peer" any more. The
+  paired translator is still known by its pidfd, since its connections carry
+  the callers of its CLIs.
+
+`nexus-exchange` and `nexus-querying` are unchanged at 0.6.0.
+`ARCHITECTURE.md` now tells the emission's `Unobserved` ending of 0.11.0,
+which it still told as the lane failure.
+
+To adopt: repin `nexus` and `nexus-serving` from this revision, remove any
+use of `SocketAuthority` and `Permissive`, and have `PeerAdmitting::peer`
+answer every caller with an authority; a Nexus that kept unbound peers out
+gives them an authority of their own and answers what they may not do as a
+typed reply.
+
 ## nexus 0.11.0, nexus-exchange, nexus-querying and nexus-serving 0.6.0 — an emission ends in its outcome or Unobserved
 
 The numbers pass over 0.10.0 and 0.4.0 and 0.5.0, which two unmerged

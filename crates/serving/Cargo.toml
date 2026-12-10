@@ -1,6 +1,6 @@
 [package]
 name = "nexus-serving"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -19,7 +19,7 @@ datom-codec = { git = "https://github.com/LiGoldragon/datom-codec", rev = "09a05
 futures-channel = { version = "0.3.34", default-features = false, features = ["sink"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "async-await-macro", "channel", "io", "sink"] }
 mio = { version = "1.2", features = ["log"] }
-nexus = { path = "../nexus", version = "0.11.0" }
+nexus = { path = "../nexus", version = "0.12.0" }
 nexus-exchange = { path = "../exchange", version = "0.6.0" }
 protos = { git = "https://github.com/LiGoldragon/protos", rev = "c93b598", optional = true }
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }

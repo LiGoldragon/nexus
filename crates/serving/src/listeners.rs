@@ -30,16 +30,18 @@ pub struct AcceptedPublic<Authority> {
     pub authority: Authority,
 }
 
-/// Who besides the paired translator a Nexus's public socket admits.
+/// The authority each caller on a Nexus's public socket is served under. The
+/// Nexus keeps nobody out: every caller is admitted, and the authority says
+/// only who it is.
 pub trait PeerAdmitting {
     type Authority;
 
     /// The authority of the paired translator.
     fn translator() -> Self::Authority;
 
-    /// The authority of a peer the Nexus has bound, or `None` for a caller it
-    /// has not.
-    fn peer(&self, caller: &Caller) -> Option<Self::Authority>;
+    /// The authority of any other caller: a peer the Nexus has bound, or one
+    /// it has not.
+    fn peer(&self, caller: &Caller) -> Self::Authority;
 }
 
 pub trait Listening: Sized {
@@ -59,13 +61,13 @@ pub trait Listening: Sized {
     /// Hands the bound public socket to whoever waits to accept on it.
     fn publish_public(&self, listener: OwnedListener);
 
-    /// Accepts the next meta connection from the paired translator, to be
-    /// served on the runtime by `MetaConnection`; any other is reported and
-    /// closed, and only a listener that cannot accept is an error.
+    /// Accepts the next meta connection, to be served on the runtime by
+    /// `MetaConnection`; only a listener that cannot accept is an error.
     fn accept_meta(&self) -> std::io::Result<UnixStream>;
 
-    /// Waits for the public socket, then accepts the next connection from the
-    /// paired translator or a peer the Nexus admits; any other is reported
+    /// Waits for the public socket, then accepts the next connection, under
+    /// the paired translator's authority or the one the Nexus gives its
+    /// caller; a connection whose caller the kernel cannot name is reported
     /// and closed.
     fn accept_public<Admitting: PeerAdmitting>(
         &self,
@@ -113,18 +115,10 @@ impl<Component: Named> Listening for Listeners<Component> {
     }
 
     fn accept_meta(&self) -> std::io::Result<UnixStream> {
-        loop {
-            let (stream, _) = self
-                .meta
-                .listener()
-                .accept_with_retry(self.admission.retry_delay)?;
-            match self.translator.require_peer(&stream) {
-                Ok(()) => return Ok(stream),
-                Err(error) => {
-                    eprintln!("{} meta connection refused: {error}", Component::title().0)
-                }
-            }
-        }
+        self.meta
+            .listener()
+            .accept_with_retry(self.admission.retry_delay)
+            .map(|(stream, _)| stream)
     }
 
     fn accept_public<Admitting: PeerAdmitting>(
@@ -159,16 +153,12 @@ impl<Component: Named> Listening for Listeners<Component> {
                     continue;
                 }
             };
-            if self.translator.matches(&actual) {
-                return Ok(AcceptedPublic {
-                    stream,
-                    authority: Admitting::translator(),
-                });
-            }
-            match admitting.peer(&actual) {
-                Some(authority) => return Ok(AcceptedPublic { stream, authority }),
-                None => eprintln!("{} rejected unconfigured public peer", Component::title().0),
-            }
+            let authority = if self.translator.matches(&actual) {
+                Admitting::translator()
+            } else {
+                admitting.peer(&actual)
+            };
+            return Ok(AcceptedPublic { stream, authority });
         }
     }
 

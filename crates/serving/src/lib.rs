@@ -4,11 +4,13 @@
 //! configured, both named after it in its place's runtime directory. Both
 //! serve each connection on the runtime, every exchange on a task of its own,
 //! answered once or with a subscription's frames until its stream ends, and
-//! every exchange ends with `Delivery::End`. Its meta socket admits only its
-//! paired translator, within the bootstrap admission's bounds, so a Subscribe
-//! of the configuration stays open and carries each change the Nexus makes,
-//! beside which the translator carries its own; its public socket admits the
-//! paired translator and the peers the Nexus has bound. The
+//! every exchange ends with `Delivery::End`. A Nexus keeps nobody out: the
+//! host's file modes and users are its security, and neither socket refuses a
+//! caller. Its meta socket is served within the bootstrap admission's bounds,
+//! so a Subscribe of the configuration stays open and carries each change the
+//! Nexus makes, beside which the translator carries its own; its public
+//! socket serves the paired translator under the translator's authority and
+//! every other caller under the authority the Nexus gives it. The
 //! Nexus sends each external effect to its translator on the emission lane,
 //! and the emission ends in its own outcome or [`Unobserved`]: unsubmitted,
 //! rejected by the translator before the call, or unanswered. A Nexus starts from the one [`NexusBootstrap`] frame
@@ -17,8 +19,8 @@
 //!
 //! What a Nexus writes is its own bodies: [`MetaAnswering`] answers a meta
 //! query once or with a stream, [`PublicServing`] admits a public query and answers it once or with
-//! a stream, and [`PeerAdmitting`] names who besides the translator may
-//! connect. The kinds declared in `ethos/serving.ethos` are generated into
+//! a stream, and [`PeerAdmitting`] names the authority of each caller
+//! besides the translator. The kinds declared in `ethos/serving.ethos` are generated into
 //! `src/generated/serving.rs` by ethos-zero; the flake's check refuses a
 //! committed generation that differs from what the source generates.
 

@@ -18,13 +18,18 @@ default and is never part of mutable configuration. This prevents a Configure
 request from redirecting the next start to an empty database and losing the
 component's existing domain state.
 
-`SocketAuthority` and `Permissive` name the access one socket grants: the file
-mode it is bound with, and which peers it answers once the mode has let them
-connect. Both halves are universal — every Nexus opens an ordinary socket and a
-privileged meta socket, and binding the privileged one the way the ordinary one
-is bound leaves the Nexus with no privileged surface at all. What a refused peer
-is told is not universal: that is a value of the contract the socket bears, and
-stays with the component.
+A Nexus keeps nobody out. Its sockets are made in its place's runtime
+directory, and who may reach them is the host's: its users, its kernel and
+that directory's mode. No socket refuses a caller; the public socket tells the
+paired translator from every other caller only to serve each under its own
+authority.
+
+`Unobserved` and `Rejection` are how an emission ends when it ends in no
+outcome: `Unsubmitted`, no translator took it whole; `Rejected`, the
+translator refused it before the call, `Unadmitted` or `Undecodable`;
+`Unanswered`, the connection ended before an outcome was read, and the call
+may have been made. A Signal imports `nexus:[ Unobserved ]` and answers it as
+one of its outputs.
 
 `Situation`, `Situating` and `Situated` are the observed half of a Nexus's
 own metadata. `ConfigurationState` says where a Nexus intends to listen;
@@ -100,21 +105,17 @@ consumer is a crate of its own:
   place's state directory (`MemoryPlacing::memory_path`), the bootstrap `Admission` a pair launcher
   hands both processes and its checked `ValidAdmission`, the blocking half of
   `signal`'s exchange layer, the translator's lane frames, whose text
-  answers end with one `Ended` or `Failed` frame, and `LaneFailure`,
-  the failure of an emission's lane, which every emission outcome carries as
-  one variant of its own through `LaneFailing`, apart from its domain
-  refusals: `Unsubmitted`, the effect not done; `Declined`, refused by the
-  translator before acting; `Unanswered`, sent and no answer read. Its `datom`
+  answers end with one `Ended` or `Failed` frame. Its `datom`
   feature is the one per-consumer feature: the translator's text side may
   build it, the Nexus process never does.
 - `nexus-querying` is the querying end of a connection, `QueryingConnection`,
   which a translator or a test greets and opens exchanges on;
   `ExchangeFollowing` reads one exchange's answers until its end.
 - `nexus-serving` is the daemon side. `Listeners` binds the meta socket at
-  start and the public socket once the Nexus is configured; the meta socket
-  admits only the paired translator, pinned by pidfd (`accept_meta`), and the
-  public socket admits the translator and the peers the Nexus's
-  `PeerAdmitting` names. `PublicConnection` serves each accepted public
+  start and the public socket once the Nexus is configured; neither refuses a
+  caller. The public socket serves the paired translator, pinned by pidfd,
+  under the translator's authority, and every other caller under the
+  authority the Nexus's `PeerAdmitting` gives it. `PublicConnection` serves each accepted public
   connection on the runtime, and `MetaConnection` each meta connection, the
   same serving within the bootstrap admission's bounds: the greeting within
   the transport timeout, then every exchange on a task of its own, its
@@ -126,7 +127,8 @@ consumer is a crate of its own:
   Nexus makes, and the translator carries its own settings' changes into it
   on its side. The
   emission lane sends one external effect to the translator as a Signal value
-  and reads its outcome back, a failed lane as the outcome's `LaneFailure`.
+  and reads its outcome back, or how it went `Unobserved`; a `Failed` frame
+  on the emission lane carries the Signal of a `Rejection`.
   `NexusBootstrap` is the one frame a Nexus starts with, written by the pair
   launcher: its `Place`, its `Admission`, its paired translator's
   `PeerIdentity` and the `InstanceId` of this run; `BootstrapReading` reads

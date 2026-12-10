@@ -9,7 +9,6 @@
 
 #![forbid(unsafe_code)]
 
-mod authority;
 mod configuration;
 #[rustfmt::skip]
 #[path = "generated/library.rs"]
@@ -18,7 +17,6 @@ mod publisher;
 mod relocation;
 mod situation;
 
-pub use authority::{Permissive, SocketAuthority};
 pub use configuration::{Configurable, ConfigurationState, ConfigurationTransitionError};
 pub use generated::{
     Capacity, CapacityRefusal, Publishing, Reached, Rejection, Subscribable, Unobserved,
