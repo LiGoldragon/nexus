@@ -79,6 +79,16 @@ pub struct Admission {
     pub retry_delay_milliseconds: RetryDelayMilliseconds,
 }
 #[rustfmt::skip]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "datom", derive(datom_codec::Datomizable, datom_codec::Composing))]
+pub enum Unasked {
+    EndedBeforeGreeting,
+    AnsweredBeforeGreeting,
+    ClosedBeforeGreeting,
+    GreetedAgain,
+    ClosedBeforeEnd,
+}
+#[rustfmt::skip]
 pub trait Named {
     fn name() -> ComponentName;
     fn title() -> ComponentTitle;

@@ -33,6 +33,7 @@ pub use generated::{
     Admission, ComponentName, ComponentTitle, FrameCapacityBytes, FrameDeadlineMilliseconds, Kind,
     Lane, MemoryFile, MemoryNaming, MetaNexusSocket, MetaTranslatorSocket, Named,
     PublicNexusSocket, PublicTranslatorSocket, RetryDelayMilliseconds, SocketNames, SocketNaming,
+    Unasked,
 };
 pub use memory::MemoryPlacing;
 pub use paths::SocketPaths;

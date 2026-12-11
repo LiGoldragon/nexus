@@ -14,7 +14,12 @@ Library
   FrameDeadlineMilliseconds.Integer
   FrameCapacityBytes.Integer
   RetryDelayMilliseconds.Integer
-  Admission.{ FrameDeadlineMilliseconds FrameCapacityBytes RetryDelayMilliseconds } ]
+  Admission.{ FrameDeadlineMilliseconds FrameCapacityBytes RetryDelayMilliseconds }
+  Unasked.[ EndedBeforeGreeting                        ; what the Nexus sent, or did,
+            AnsweredBeforeGreeting                     ;   that the querying side did not ask for
+            ClosedBeforeGreeting
+            GreetedAgain
+            ClosedBeforeEnd ] ]
 [ Named.[ name:[ ComponentName ]                       ; traits
           title:[ ComponentTitle ] ]
   SocketNaming.[ socket_names.[ SocketNames ] ]

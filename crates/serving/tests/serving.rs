@@ -1,7 +1,9 @@
-//! A Nexus that writes only its bodies is served whole: its meta socket and
-//! its public socket each answer once or with every frame of a stream, and
-//! every exchange then ends; a change the Nexus makes on one meta exchange
-//! reaches a subscription open on another.
+//! A Nexus that writes only its bodies is served whole: every exchange is one
+//! connection, and its meta socket and its public socket each answer once or
+//! with every frame of a stream, then end the exchange and the connection; a
+//! change the Nexus makes on one meta exchange reaches a subscription open on
+//! another, a second query on one connection ends it faulted, and closing a
+//! connection abandons its subscription.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,7 +15,7 @@ use nexus_serving::{
     ConnectionServing, MetaAnswering, MetaConnection, MetaServing, PublicConnection, PublicServing,
     Reply, SubscriptionClosing, TransportBounded,
 };
-use signal::{Contracted, Delivery, FrameCapacity};
+use signal::{Conclusion, Contracted, Delivery, ExchangeFault, FrameCapacity};
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq)]
 enum Query {
@@ -111,6 +113,17 @@ impl SettingNexus {
     fn finish(&self) {
         self.following.lock().expect("following").clear();
     }
+
+    /// How many subscriptions still follow the setting: a stream the
+    /// connection dropped is followed no more.
+    fn followed(&self) -> usize {
+        self.following
+            .lock()
+            .expect("following")
+            .iter()
+            .filter(|sender| !sender.is_closed())
+            .count()
+    }
 }
 
 fn admission() -> ValidAdmission {
@@ -189,19 +202,56 @@ fn greeted(stream: std::os::unix::net::UnixStream) -> QueryingConnection<Query, 
     .expect("greeted")
 }
 
-/// The next delivery ends `exchange` Completed.
-fn ended(querying: &mut QueryingConnection<Query, Response>, exchange: signal::ExchangeId) {
+/// The next delivery ends the exchange as `conclusion` says, and the
+/// connection closes with it.
+fn concluded(querying: &mut QueryingConnection<Query, Response>, conclusion: Conclusion) {
     match querying.delivery().expect("end") {
-        Some(Delivery::End(ending)) => assert_eq!(ending, signal::Ending::completed(exchange)),
-        other => panic!("the exchange ends after its answer, got {other:?}"),
+        Some(Delivery::End(ending)) => assert_eq!(ending, conclusion),
+        other => panic!("the exchange ends, got {other:?}"),
     }
+    assert!(
+        querying.delivery().expect("closed").is_none(),
+        "the connection closes with its exchange"
+    );
+}
+
+/// The next delivery ends the exchange Completed, and the connection closes.
+fn ended(querying: &mut QueryingConnection<Query, Response>) {
+    concluded(querying, Conclusion::Completed);
 }
 
 fn answer(delivery: Option<Delivery<Response>>) -> Response {
     match delivery {
-        Some(Delivery::Answer(answer)) => answer.response,
+        Some(Delivery::Answer(response)) => response,
         other => panic!("an answer was delivered, got {other:?}"),
     }
+}
+
+/// A connection to the meta socket of `nexus`, served on `runtime`, greeted.
+fn meta(
+    runtime: &tokio::runtime::Runtime,
+    nexus: &Arc<SettingNexus>,
+) -> QueryingConnection<Query, Response> {
+    let (server, client) = std::os::unix::net::UnixStream::pair().expect("pair");
+    runtime.spawn(MetaConnection::<SettingNexus>::serve(
+        server,
+        Arc::clone(nexus),
+        admission(),
+    ));
+    greeted(client)
+}
+
+/// A connection to the public socket of a counter Nexus, served on
+/// `runtime`, greeted.
+fn public(runtime: &tokio::runtime::Runtime) -> QueryingConnection<Query, Response> {
+    let (server, client) = std::os::unix::net::UnixStream::pair().expect("pair");
+    runtime.spawn(PublicConnection::<CounterNexus>::serve(
+        server,
+        (),
+        CounterNexus,
+        Arc::new(Bounds),
+    ));
+    greeted(client)
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -212,25 +262,21 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 #[test]
-fn the_meta_socket_answers_a_query_once_then_ends_it() {
+fn the_meta_socket_answers_a_query_once_then_ends_it_and_the_connection() {
     let runtime = runtime();
-    let (server, client) = std::os::unix::net::UnixStream::pair().expect("pair");
-    runtime.spawn(MetaConnection::<SettingNexus>::serve(
-        server,
-        Arc::new(SettingNexus::default()),
-        admission(),
-    ));
-    let mut querying = greeted(client);
-    let counting = querying.open(Query::Count(4)).expect("open");
+    let nexus = Arc::new(SettingNexus::default());
+    let mut querying = meta(&runtime, &nexus);
+    querying.open(Query::Count(4)).expect("open");
     assert_eq!(
         answer(querying.delivery().expect("delivery")),
         Response::Counted(8)
     );
-    ended(&mut querying, counting);
-    let again = querying.open(Query::Count(1)).expect("open again");
+    ended(&mut querying);
+    let mut again = meta(&runtime, &nexus);
+    again.open(Query::Count(1)).expect("open again");
     let mut answers = Vec::new();
-    querying
-        .follow(again, |response| {
+    again
+        .follow(|response| {
             answers.push(response);
             Ok::<_, ExchangeError>(())
         })
@@ -242,67 +288,86 @@ fn the_meta_socket_answers_a_query_once_then_ends_it() {
 fn a_meta_subscription_carries_each_change_made_on_another_connection_until_it_ends() {
     let runtime = runtime();
     let nexus = Arc::new(SettingNexus::default());
-    let connected = || {
-        let (server, client) = std::os::unix::net::UnixStream::pair().expect("pair");
-        runtime.spawn(MetaConnection::<SettingNexus>::serve(
-            server,
-            Arc::clone(&nexus),
-            admission(),
-        ));
-        greeted(client)
-    };
-    let mut following = connected();
-    let subscription = following.open(Query::Follow).expect("follow");
+    let mut following = meta(&runtime, &nexus);
+    following.open(Query::Follow).expect("follow");
     assert_eq!(
         answer(following.delivery().expect("opened")),
         Response::Followed(signal::Frame::Opened(0))
     );
-    let mut setting = connected();
-    let set = setting.open(Query::Set(7)).expect("set");
+    let mut setting = meta(&runtime, &nexus);
+    setting.open(Query::Set(7)).expect("set");
     assert_eq!(
         answer(setting.delivery().expect("set answered")),
         Response::Counted(7)
     );
-    ended(&mut setting, set);
+    ended(&mut setting);
     assert_eq!(
         answer(following.delivery().expect("changed")),
         Response::Followed(signal::Frame::Changed(7))
     );
     nexus.finish();
-    ended(&mut following, subscription);
+    ended(&mut following);
 }
 
 #[test]
 fn the_public_socket_answers_once_or_with_every_frame_then_ends_the_exchange() {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
-    let (server, client) = std::os::unix::net::UnixStream::pair().expect("pair");
-    runtime.spawn(PublicConnection::<CounterNexus>::serve(
-        server,
-        (),
-        CounterNexus,
-        Arc::new(Bounds),
-    ));
-    let mut querying = greeted(client);
-    let counting = querying.open(Query::Count(2)).expect("count");
+    let runtime = runtime();
+    let mut counting = public(&runtime);
+    counting.open(Query::Count(2)).expect("count");
     assert_eq!(
-        answer(querying.delivery().expect("delivery")),
+        answer(counting.delivery().expect("delivery")),
         Response::Counted(3)
     );
-    ended(&mut querying, counting);
-    let following = querying.open(Query::Follow).expect("follow");
+    ended(&mut counting);
+    let mut following = public(&runtime);
+    following.open(Query::Follow).expect("follow");
     assert_eq!(
-        answer(querying.delivery().expect("opened")),
+        answer(following.delivery().expect("opened")),
         Response::Followed(signal::Frame::Opened(0))
     );
     assert_eq!(
-        answer(querying.delivery().expect("changed")),
+        answer(following.delivery().expect("changed")),
         Response::Followed(signal::Frame::Changed(1))
     );
-    match querying.delivery().expect("end") {
-        Some(Delivery::End(ending)) => assert_eq!(ending, signal::Ending::completed(following)),
-        other => panic!("the finished stream ends its exchange, got {other:?}"),
+    ended(&mut following);
+}
+
+/// A connection carries one exchange: a second query on it breaks the
+/// protocol, and the exchange ends faulted, naming it.
+#[test]
+fn a_second_query_on_one_connection_ends_its_exchange_faulted() {
+    let runtime = runtime();
+    let nexus = Arc::new(SettingNexus::default());
+    let mut following = meta(&runtime, &nexus);
+    following.open(Query::Follow).expect("follow");
+    assert_eq!(
+        answer(following.delivery().expect("opened")),
+        Response::Followed(signal::Frame::Opened(0))
+    );
+    following.open(Query::Count(1)).expect("a second query");
+    concluded(
+        &mut following,
+        Conclusion::Faulted(ExchangeFault::QueryRepeated),
+    );
+}
+
+/// Closing the connection abandons its subscription: the Nexus's stream is
+/// dropped, and the subscription follows the setting no more.
+#[test]
+fn closing_the_connection_abandons_its_subscription() {
+    let runtime = runtime();
+    let nexus = Arc::new(SettingNexus::default());
+    let mut following = meta(&runtime, &nexus);
+    following.open(Query::Follow).expect("follow");
+    assert_eq!(
+        answer(following.delivery().expect("opened")),
+        Response::Followed(signal::Frame::Opened(0))
+    );
+    assert_eq!(nexus.followed(), 1);
+    drop(following);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while nexus.followed() > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
     }
+    assert_eq!(nexus.followed(), 0, "the abandoned stream is dropped");
 }

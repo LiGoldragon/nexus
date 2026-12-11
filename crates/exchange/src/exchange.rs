@@ -1,11 +1,11 @@
 //! The blocking half of `signal`'s exchange layer, as both sides of a Nexus
 //! socket read and write it.
 //!
-//! The querying side greets a connection once with the digest of its call
-//! contract's authored source, then opens any number of exchanges on it; the
-//! Nexus answers each exchange on its identifier until it sends
-//! `Delivery::End`, or the querying side abandons the exchange or closes the
-//! connection. Framing is `signal`'s four-byte big-endian length prefix; this
+//! Every exchange is one connection, dialed by the side that begins it. The
+//! querying side greets the connection once with the digest of its call
+//! contract's authored source, then opens its one exchange with its query;
+//! the Nexus answers it until it sends `Delivery::End`, or the querying side
+//! abandons it by closing the connection. Framing is `signal`'s four-byte big-endian length prefix; this
 //! module adds the two ways a blocking Unix stream waits for a frame, how a
 //! frame body is restored and how a value is written whole within a deadline.
 
@@ -19,6 +19,7 @@ use signal::{
 };
 
 use crate::DeadlineStream;
+use crate::generated::Unasked;
 
 /// What goes wrong for one side of an exchange connection.
 #[derive(Debug)]
@@ -30,8 +31,9 @@ pub enum ExchangeError {
     GreetingRefused(HandshakeReceipt),
     /// The exchange layer refused what this side asked of it.
     Fault(ExchangeFault),
-    /// The other side sent a frame this side did not ask for.
-    Unexpected(&'static str),
+    /// The other side sent a frame, or closed the connection, when this side
+    /// did not ask for it.
+    Unexpected(Unasked),
 }
 
 impl std::fmt::Display for ExchangeError {

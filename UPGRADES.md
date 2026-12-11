@@ -1,5 +1,31 @@
 # Upgrades
 
+## nexus 0.13.0, nexus-exchange and nexus-querying 0.7.0, nexus-serving 0.8.0 — every exchange is one connection
+
+Every exchange is one connection, dialed by the side that begins it
+(vision:nexus:1). All four crates move to signal 12.0.0, whose exchange
+layer carries one exchange on each connection, and to the translator crate on
+it.
+
+- `nexus-querying`: `Querying::open` puts the connection's one query and
+  returns `()`; `ExchangeFollowing::follow` takes no exchange. A second query
+  is a second connection.
+- `nexus-serving`: `PublicConnection` and `MetaConnection` read the greeting,
+  then the one query, answer it on a task of its own, and end the connection
+  with the exchange. Meanwhile they read the connection only to learn that
+  the peer closed it, which abandons a subscription; a frame after the query
+  ends the exchange `Faulted` with `GreetingRepeated`, `QueryRepeated` or
+  `UnreadableQuery`. Nothing in the bodies a Nexus writes changes.
+- `nexus-exchange`: `ExchangeError::Unexpected` carries `Unasked`, declared
+  in `ethos/exchange.ethos`, in place of a text: `EndedBeforeGreeting`,
+  `AnsweredBeforeGreeting`, `ClosedBeforeGreeting`, `GreetedAgain` or
+  `ClosedBeforeEnd`. The words are the translator's.
+- `nexus`: the signal pin alone.
+
+To upgrade: repin all four crates and signal together. A client or test that
+opened several exchanges on one connection dials one connection for each,
+and reads `Delivery::Answer(response)` and `Delivery::End(conclusion)`.
+
 ## nexus 0.12.0 and nexus-serving 0.7.0 — a Nexus keeps nobody out
 
 A Nexus runs for its owner and keeps nobody out; security is the host's,

@@ -2,9 +2,9 @@
 //! socket's are.
 //!
 //! A meta connection is a public connection whose only peer is the paired
-//! translator and whose bounds are the bootstrap admission's: every exchange
-//! on a task of its own, answered once or with every frame of a stream, and
-//! ended with `Delivery::End`. The bodies and the serving are hand-written:
+//! translator and whose bounds are the bootstrap admission's: its one
+//! exchange on a task of its own, answered once or with every frame of a
+//! stream, and ended with `Delivery::End`. The bodies and the serving are hand-written:
 //! [`MetaAnswering::answer`] yields [`Reply`], generic over the Nexus's own
 //! types, which Ethos cannot name.
 
@@ -52,11 +52,11 @@ pub struct MetaConnection<Answering> {
 pub trait MetaServing {
     type Answering: MetaAnswering;
 
-    /// Serves an accepted meta connection until the translator closes it or
-    /// breaks the protocol, each frame within the admission's deadline and
-    /// capacity; after the greeting the connection may be quiet for as long
-    /// as the translator likes, and a subscription open on it goes on
-    /// answering until its stream finishes.
+    /// Serves an accepted meta connection until its exchange ends, the
+    /// translator closes it or breaks the protocol, each frame within the
+    /// admission's deadline and capacity; after the greeting the connection
+    /// may be quiet before its query for as long as the translator likes, and
+    /// a subscription on it goes on answering until its stream finishes.
     fn serve(
         stream: UnixStream,
         answering: Arc<Self::Answering>,

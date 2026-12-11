@@ -109,8 +109,9 @@ consumer is a crate of its own:
   feature is the one per-consumer feature: the translator's text side may
   build it, the Nexus process never does.
 - `nexus-querying` is the querying end of a connection, `QueryingConnection`,
-  which a translator or a test greets and opens exchanges on;
-  `ExchangeFollowing` reads one exchange's answers until its end.
+  which a translator or a test greets and opens its one exchange on, for
+  every exchange is one connection, dialed by the side that begins it;
+  `ExchangeFollowing` reads that exchange's answers until its end.
 - `nexus-serving` is the daemon side. `Listeners` binds the meta socket at
   start and the public socket once the Nexus is configured; neither refuses a
   caller. The public socket serves the paired translator, pinned by pidfd,
@@ -118,14 +119,15 @@ consumer is a crate of its own:
   authority the Nexus's `PeerAdmitting` gives it. `PublicConnection` serves each accepted public
   connection on the runtime, and `MetaConnection` each meta connection, the
   same serving within the bootstrap admission's bounds: the greeting within
-  the transport timeout, then every exchange on a task of its own, its
-  attempt on the blocking pool, answered once or with each frame of a
-  `signal::Stream` as one `Delivery::Answer` on its exchange; every
+  the transport timeout, then the connection's one query, its exchange on a
+  task of its own, its attempt on the blocking pool, answered once or with
+  each frame of a `signal::Stream` as one `Delivery::Answer`; every
   exchange, a one-answer exchange after its answer and a subscription after
-  its last frame, ends with `Delivery::End`. A meta Subscribe of the
-  configuration is such a stream: it stays open, carrying each change the
-  Nexus makes, and the translator carries its own settings' changes into it
-  on its side. The
+  its last frame, ends with `Delivery::End`, and the connection with it.
+  Meanwhile the connection is read only to learn that the peer closed it,
+  which abandons the exchange; a frame after the query ends it faulted. A
+  meta Subscribe of the configuration is such a stream: it stays open,
+  carrying each change the Nexus makes. The
   emission lane sends one external effect to the translator as a Signal value
   and reads its outcome back, or how it went `Unobserved`; a `Failed` frame
   on the emission lane carries the Signal of a `Rejection`.

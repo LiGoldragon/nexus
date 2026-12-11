@@ -1,14 +1,16 @@
 //! The serving every Nexus daemon shares.
 //!
 //! A Nexus binds its meta socket first and its public socket once it is
-//! configured, both named after it in its place's runtime directory. Both
-//! serve each connection on the runtime, every exchange on a task of its own,
-//! answered once or with a subscription's frames until its stream ends, and
-//! every exchange ends with `Delivery::End`. A Nexus keeps nobody out: the
+//! configured, both named after it in its place's runtime directory. Every
+//! exchange is one connection, dialed by the side that begins it: both
+//! sockets serve each connection on the runtime, its one exchange on a task
+//! of its own, answered once or with a subscription's frames until its stream
+//! ends, and every exchange ends with `Delivery::End`, the connection with
+//! it. A Nexus keeps nobody out: the
 //! host's file modes and users are its security, and neither socket refuses a
 //! caller. Its meta socket is served within the bootstrap admission's bounds,
 //! so a Subscribe of the configuration stays open and carries each change the
-//! Nexus makes, beside which the translator carries its own; its public
+//! Nexus makes; its public
 //! socket serves the paired translator under the translator's authority and
 //! every other caller under the authority the Nexus gives it. The
 //! Nexus sends each external effect to its translator on the emission lane,

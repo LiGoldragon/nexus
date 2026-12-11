@@ -1,12 +1,14 @@
 //! The querying end of one connection to a Nexus socket.
 //!
-//! A translator, a test or another Nexus greets the socket with the digest of
-//! its call contract, opens any number of exchanges on the greeted
-//! connection, and reads the deliveries the Nexus answers them with. Every
+//! Every exchange is one connection, dialed by the side that begins it. A
+//! translator, a test or another Nexus connects to the socket, greets it with
+//! the digest of its call contract, opens the connection's one exchange with
+//! its query, and reads the deliveries the Nexus answers it with. Every
 //! exchange ends with `Delivery::End`, a one-answer exchange after its answer
 //! as a subscription after its last frame, so [`ExchangeFollowing`] reads any
-//! exchange the same way: each answer, until its end. The connection is
-//! blocking; how long it waits is its [`Patience`].
+//! exchange the same way: each answer, until its end. A second query is a
+//! second connection. The connection is blocking; how long it waits is its
+//! [`Patience`].
 
 #![forbid(unsafe_code)]
 
@@ -15,13 +17,12 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use nexus_exchange::{
-    DeadlineStream, EndingFrameReading, ExchangeError, IdleFrameReading, ValueRestoring,
+    DeadlineStream, EndingFrameReading, ExchangeError, IdleFrameReading, Unasked, ValueRestoring,
     ValueWriting,
 };
 use signal::{
-    Conclusion, Contracted, Delivery, Dispatch, ExchangeId, ExchangeLedger, ExchangeMinting,
-    Exchanged, FrameCapacity, FrameError, Greeted, HandshakeReceipt, Opening, Restorable, Signal,
-    Signalizable,
+    Conclusion, Contracted, Delivery, Dispatch, FrameCapacity, FrameError, HandshakeReceipt,
+    Restorable, Signal, Signalizable,
 };
 
 /// How long the querying side waits on the Nexus.
@@ -57,10 +58,10 @@ impl Remaining for Patience {
 }
 
 /// The querying end of one connection to a Nexus socket, greeted with the
-/// contract of its query `Q`, reading deliveries of its response `R`.
+/// contract of its query `Q`, reading deliveries of its response `R`. The
+/// connection carries one exchange.
 pub struct QueryingConnection<Q, R> {
     stream: UnixStream,
-    ledger: ExchangeLedger,
     patience: Patience,
     capacity: FrameCapacity,
     contract: PhantomData<fn(Q) -> R>,
@@ -79,8 +80,8 @@ pub trait Querying: Sized {
         capacity: FrameCapacity,
     ) -> Result<Self, ExchangeError>;
 
-    /// Opens an exchange carrying one query.
-    fn open(&mut self, query: Self::Query) -> Result<ExchangeId, ExchangeError>;
+    /// Opens the connection's one exchange with its query.
+    fn open(&mut self, query: Self::Query) -> Result<(), ExchangeError>;
 
     /// The next frame the Nexus delivers, or `None` when it closed the
     /// connection between frames.
@@ -105,37 +106,29 @@ where
     ) -> Result<Self, ExchangeError> {
         let mut connection = Self {
             stream,
-            ledger: ExchangeLedger::default(),
             patience,
             capacity,
             contract: PhantomData,
         };
         connection.dispatch(&Dispatch::Greet(Q::greeting()))?;
         match connection.delivery()? {
-            Some(Delivery::Greeted(HandshakeReceipt::Greeted(_))) => {
-                connection.ledger.greet()?;
-                Ok(connection)
-            }
+            Some(Delivery::Greeted(HandshakeReceipt::Greeted(_))) => Ok(connection),
             Some(Delivery::Greeted(refused)) => Err(ExchangeError::GreetingRefused(refused)),
-            Some(Delivery::End(ending)) => match ending.conclusion {
-                signal::Conclusion::Faulted(fault) => Err(ExchangeError::Fault(fault)),
-                signal::Conclusion::Completed => {
-                    Err(ExchangeError::Unexpected("the Nexus ended the connection"))
+            Some(Delivery::End(conclusion)) => match conclusion {
+                Conclusion::Faulted(fault) => Err(ExchangeError::Fault(fault)),
+                Conclusion::Completed => {
+                    Err(ExchangeError::Unexpected(Unasked::EndedBeforeGreeting))
                 }
             },
-            Some(Delivery::Answer(_)) => Err(ExchangeError::Unexpected(
-                "the Nexus answered before settling the contract",
-            )),
-            None => Err(ExchangeError::Unexpected(
-                "the Nexus closed before settling the contract",
-            )),
+            Some(Delivery::Answer(_)) => {
+                Err(ExchangeError::Unexpected(Unasked::AnsweredBeforeGreeting))
+            }
+            None => Err(ExchangeError::Unexpected(Unasked::ClosedBeforeGreeting)),
         }
     }
 
-    fn open(&mut self, query: Q) -> Result<ExchangeId, ExchangeError> {
-        let exchange = self.ledger.open()?;
-        self.dispatch(&Dispatch::Open(Opening { exchange, query }))?;
-        Ok(exchange)
+    fn open(&mut self, query: Q) -> Result<(), ExchangeError> {
+        self.dispatch(&Dispatch::Query(query))
     }
 
     fn delivery(&mut self) -> Result<Option<Delivery<R>>, ExchangeError> {
@@ -151,15 +144,14 @@ where
     }
 }
 
-/// One exchange of a querying connection, read to its end.
+/// The exchange of a querying connection, read to its end.
 pub trait ExchangeFollowing: Querying {
-    /// Hands each answer of `exchange` to `answered`, in order, until the
-    /// Nexus ends the exchange: an end Completed is `Ok`. A fault, the
-    /// connection closed before the end, or a delivery for another exchange
+    /// Hands each answer of the opened exchange to `answered`, in order,
+    /// until the Nexus ends it: an end Completed is `Ok`. A fault, the
+    /// connection closed before the end, or a second receipt of the greeting
     /// is the error, as is the first error `answered` returns.
     fn follow<Failure>(
         &mut self,
-        exchange: ExchangeId,
         answered: impl FnMut(Self::Response) -> Result<(), Failure>,
     ) -> Result<(), Failure>
     where
@@ -169,7 +161,6 @@ pub trait ExchangeFollowing: Querying {
 impl<Connection: Querying> ExchangeFollowing for Connection {
     fn follow<Failure>(
         &mut self,
-        exchange: ExchangeId,
         mut answered: impl FnMut(Self::Response) -> Result<(), Failure>,
     ) -> Result<(), Failure>
     where
@@ -177,29 +168,17 @@ impl<Connection: Querying> ExchangeFollowing for Connection {
     {
         loop {
             match self.delivery()? {
-                Some(Delivery::Answer(answer)) if answer.exchange == exchange => {
-                    answered(answer.response)?;
-                }
-                Some(Delivery::End(ending))
-                    if ending.exchange == exchange || ending.is_connection_wide() =>
-                {
-                    return match ending.conclusion {
+                Some(Delivery::Answer(response)) => answered(response)?,
+                Some(Delivery::End(conclusion)) => {
+                    return match conclusion {
                         Conclusion::Completed => Ok(()),
                         Conclusion::Faulted(fault) => Err(ExchangeError::Fault(fault).into()),
                     };
                 }
-                Some(_) => {
-                    return Err(ExchangeError::Unexpected(
-                        "the Nexus delivered on another exchange",
-                    )
-                    .into());
+                Some(Delivery::Greeted(_)) => {
+                    return Err(ExchangeError::Unexpected(Unasked::GreetedAgain).into());
                 }
-                None => {
-                    return Err(ExchangeError::Unexpected(
-                        "the Nexus closed before ending the exchange",
-                    )
-                    .into());
-                }
+                None => return Err(ExchangeError::Unexpected(Unasked::ClosedBeforeEnd).into()),
             }
         }
     }
