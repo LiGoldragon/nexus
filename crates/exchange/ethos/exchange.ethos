@@ -1,6 +1,6 @@
 Library
-[ shared_translator:[ Caller ]                         ; imports
-  crate:lane:[ TransportError ] ]
+[ :shared_translator:[ Caller ]                        ; imports
+  :crate:lane:[ TransportError ] ]
 [ ComponentName.String                                 ; types
   ComponentTitle.String
   PublicNexusSocket.String

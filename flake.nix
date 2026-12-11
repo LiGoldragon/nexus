@@ -5,7 +5,7 @@
     base.url = "github:LiGoldragon/build-base";
     # The generator that regenerates each committed Ethos generation for its check.
     ethos-zero = {
-      url = "github:LiGoldragon/ethos-zero/2999292dc67c8608e54d32c333c550b29153cbff";
+      url = "github:LiGoldragon/ethos-zero/e6081fccf52a60b8facd8f66b79f733f5e093689";
       inputs.base.follows = "base";
     };
   };
@@ -58,6 +58,8 @@
               { name, declaration, committed }:
               pkgs.runCommand "nexus-${name}-generated" {
                 inherit generator declaration committed;
+                # The generator's input limits, read as its users' are.
+                configuration = ./checks/configuration;
               } (builtins.readFile ./checks/generated-contract.sh);
           in
           documentation

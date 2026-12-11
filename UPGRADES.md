@@ -1,5 +1,22 @@
 # Upgrades
 
+## nexus 0.14.0, nexus-exchange and nexus-querying 0.8.0, nexus-serving 0.9.0 — one codec for the whole train
+
+The nexus crates take the datom-codec, protos and signal every crate of the
+train takes: signal 13.0.0, datom-codec 0.40.0 (740e59ca), protos 0.37.0 (e1d7e966), and
+translator 6b01be2 (translator 0.9.0). Before, they held
+datom-codec 0.33.1 beside signal 12.0.0's 0.35.0, two traits in one datom
+build. The graph now holds one of each.
+
+- The generated files are regenerated with ethos-zero 36.0.0 (e6081fcc), the
+  build dependency that proves `library.rs`; crate imports in the Ethos take
+  the leading colon (`:shared_translator:[ … ]`, `:crate:lane:[ … ]`).
+- The generation checks call the generator in its current form,
+  `Generate.{ [ «file» ] «dir» }`.
+
+To upgrade: take this signal, nexus and translator together, with the same
+datom-codec and protos.
+
 ## nexus 0.13.1, nexus-exchange and nexus-querying 0.7.1, nexus-serving 0.8.1 — four traits declared in Ethos
 
 Every trait a Nexus uses is declared in Ethos (vision:long-nexus:0). Four

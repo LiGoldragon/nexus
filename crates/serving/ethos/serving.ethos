@@ -1,8 +1,8 @@
 Library
-[ shared_translator:[ Place PeerIdentity ]             ; imports
-  nexus_exchange:[ Admission ]
-  signal:[ FrameCapacity ]
-  std:time:[ Duration ] ]
+[ :shared_translator:[ Place PeerIdentity ]            ; imports
+  :nexus_exchange:[ Admission ]
+  :signal:[ FrameCapacity ]
+  :std:time:[ Duration ] ]
 [ Closing.[ Finished Withdrawn Abandoned ]             ; types
   Continuation.[ Going Ended ]
   InstanceId.String                                    ; one run of the Nexus
