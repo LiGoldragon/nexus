@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-exchange"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "datom-codec",
  "libc",
@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-querying"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "nexus-exchange",
  "rkyv",

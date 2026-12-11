@@ -1020,7 +1020,7 @@ rec {
       };
       "nexus-exchange" = rec {
         crateName = "nexus-exchange";
-        version = "0.9.0";
+        version = "0.9.1";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/exchange; };
         libName = "nexus_exchange";
@@ -1067,7 +1067,7 @@ rec {
       };
       "nexus-querying" = rec {
         crateName = "nexus-querying";
-        version = "0.9.0";
+        version = "0.9.1";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/querying; };
         libName = "nexus_querying";

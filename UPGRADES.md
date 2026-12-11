@@ -1,5 +1,15 @@
 # Upgrades
 
+## nexus-querying and nexus-exchange 0.9.1 — the querying side compares the digest the Nexus echoes
+
+Before, any `Greeted` receipt settled a querying connection. Now a `Greeted`
+carrying a digest other than the querying side's own is refused as
+`ExchangeError::GreetingRefused(HandshakeReceipt::ContractMismatch(<the
+Nexus's digest>))`, as a Nexus's own refusal is. The wire and the API are
+unchanged.
+
+To upgrade: nothing.
+
 ## nexus-serving 0.10.1 — restart at a socket left by a dead process
 
 `OwnedListener::bind` now recovers a Unix stream socket left in the runtime

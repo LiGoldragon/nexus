@@ -27,8 +27,9 @@ pub use crate::generated::{EndingFrameReading, IdleFrameReading};
 pub enum ExchangeError {
     Frame(FrameError),
     Archive(String),
-    /// The Nexus refused the greeting: the two sides were built from
-    /// different contract sources.
+    /// The greeting was refused, by the Nexus or by this side, when the
+    /// digest the Nexus echoed is not its own: the two sides were built from
+    /// different contracts. The receipt's digest is the Nexus's.
     GreetingRefused(HandshakeReceipt),
     /// The exchange layer refused what this side asked of it.
     Fault(ExchangeFault),

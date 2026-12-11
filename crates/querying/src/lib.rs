@@ -99,9 +99,17 @@ where
             capacity: capacity.into(),
             contract: PhantomData,
         };
-        connection.dispatch(&Dispatch::Greet(Q::greeting()))?;
+        let greeting = Q::greeting();
+        connection.dispatch(&Dispatch::Greet(greeting.clone()))?;
         match connection.delivery()? {
-            Some(Delivery::Greeted(HandshakeReceipt::Greeted(_))) => Ok(connection),
+            Some(Delivery::Greeted(HandshakeReceipt::Greeted(echoed)))
+                if echoed == greeting.contract_digest =>
+            {
+                Ok(connection)
+            }
+            Some(Delivery::Greeted(HandshakeReceipt::Greeted(echoed))) => Err(
+                ExchangeError::GreetingRefused(HandshakeReceipt::ContractMismatch(echoed)),
+            ),
             Some(Delivery::Greeted(refused)) => Err(ExchangeError::GreetingRefused(refused)),
             Some(Delivery::End(conclusion)) => match conclusion {
                 Conclusion::Faulted(fault) => Err(ExchangeError::Fault(fault)),

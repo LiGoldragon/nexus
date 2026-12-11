@@ -9,13 +9,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_channel::mpsc::{UnboundedSender, unbounded};
-use nexus_exchange::{ComponentName, ComponentTitle, ExchangeError, Named, ValidAdmission};
+use nexus_exchange::{
+    ComponentName, ComponentTitle, ExchangeError, Named, ValidAdmission, ValueWriting,
+};
 use nexus_querying::{ExchangeFollowing, Patience, Querying, QueryingConnection};
 use nexus_serving::{
     ConnectionServing, MetaAnswering, MetaConnection, MetaServing, PublicConnection, PublicServing,
     Reply, SubscriptionClosing, TransportBounded,
 };
-use signal::{Conclusion, Contracted, Delivery, ExchangeFault, FrameCapacity};
+use signal::{
+    Conclusion, ContractDigest, Contracted, Delivery, ExchangeFault, FrameCapacity, FrameReading,
+    HandshakeReceipt,
+};
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq)]
 enum Query {
@@ -370,4 +375,48 @@ fn closing_the_connection_abandons_its_subscription() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(nexus.followed(), 0, "the abandoned stream is dropped");
+}
+
+/// A fake Nexus that has already answered the greeting with `receipt`, and the
+/// querying end's attempt to be greeted by it. The Greet frame the querying
+/// end wrote is read back from the Nexus's end, so the greeting was sent.
+fn greeted_by(
+    receipt: HandshakeReceipt,
+) -> Result<QueryingConnection<Query, Response>, ExchangeError> {
+    let (nexus, client) = std::os::unix::net::UnixStream::pair().expect("pair");
+    let capacity = FrameCapacity::from(4096);
+    nexus
+        .write_value(
+            &Delivery::<Response>::Greeted(receipt),
+            Duration::from_millis(500),
+            capacity,
+        )
+        .expect("receipt written");
+    let outcome = QueryingConnection::<Query, Response>::greeted(
+        client,
+        Patience::Progress(Duration::from_millis(500)),
+        capacity,
+    );
+    let mut reader = &nexus;
+    reader.read_frame(capacity).expect("the greeting was sent");
+    outcome
+}
+
+#[test]
+fn a_nexus_that_greets_with_another_contracts_digest_is_refused() {
+    let own = <Query as Contracted>::greeting().contract_digest;
+    let other = ContractDigest(own.0.wrapping_add(1));
+    match greeted_by(HandshakeReceipt::Greeted(other)) {
+        Err(ExchangeError::GreetingRefused(HandshakeReceipt::ContractMismatch(refused))) => {
+            assert_eq!(refused, other)
+        }
+        Err(other) => panic!("the greeting is refused as a mismatch, got {other:?}"),
+        Ok(_) => panic!("a Nexus of another contract settled the connection"),
+    }
+}
+
+#[test]
+fn a_nexus_that_echoes_the_contracts_digest_settles_the_connection() {
+    let own = <Query as Contracted>::greeting().contract_digest;
+    assert!(greeted_by(HandshakeReceipt::Greeted(own)).is_ok());
 }
