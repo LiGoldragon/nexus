@@ -1,7 +1,7 @@
 Library
 [ :nexus_exchange:[ ExchangeError Opened ]             ; imports
   :signal:[ Delivery FrameCapacity ]
-  :crate:[ Patience ]
+  :crate:patience:[ Patience ]
   :std:convert:[ Into ]
   :std:os:unix:net:[ UnixStream ]
   :std:time:[ Duration ] ]

@@ -1,6 +1,6 @@
 [package]
 name = "nexus-exchange"
-version = "0.9.1"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -13,11 +13,11 @@ default = []
 datom = ["dep:datom-codec", "dep:protos", "signal/datom", "shared-translator/datom"]
 
 [dependencies]
-datom-codec = { git = "https://github.com/LiGoldragon/datom-codec", rev = "740e59ca7f30ab6faa675537d896fb9a38f46d1c", optional = true }
+datom-codec = { git = "https://github.com/LiGoldragon/datom-codec", rev = "f95dddeecaddf1a2ce9314e653c68862cc575e4d", optional = true }
 protos = { git = "https://github.com/LiGoldragon/protos", rev = "e1d7e966f5c2fbaa62c6fa543f1717f461eaa2a3", optional = true }
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
-signal = { git = "https://github.com/LiGoldragon/signal", rev = "5864ab82392be20e01708a01c92c2e3638c49461", default-features = false }
-shared-translator = { package = "translator", git = "https://github.com/LiGoldragon/translator", rev = "834a40c484ebb35977ccfcac282afa8b8013a536", default-features = false, features = ["unix"] }
+signal = { git = "https://github.com/LiGoldragon/signal", rev = "8f608d2935e383ff2b48ee1906eef5522a9e9923", default-features = false }
+shared-translator = { package = "translator", git = "https://github.com/LiGoldragon/translator", rev = "79043b078e3bfc214368bb4741f5b73b14503602", default-features = false, features = ["unix"] }
 
 [dev-dependencies]
 libc = "0.2"

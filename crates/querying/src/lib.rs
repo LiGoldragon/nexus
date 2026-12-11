@@ -18,50 +18,23 @@
 
 use std::marker::PhantomData;
 use std::os::unix::net::UnixStream;
-use std::time::{Duration, Instant};
 
 use nexus_exchange::{
     DeadlineStream, EndingFrameReading, ExchangeError, IdleFrameReading, Unasked, ValueRestoring,
     ValueWriting,
 };
 use signal::{
-    Conclusion, Contracted, Delivery, Dispatch, FrameCapacity, FrameError, HandshakeReceipt,
-    Restorable, Signal, Signalizable,
+    Conclusion, Contracted, Delivery, Dispatch, FrameCapacity, HandshakeReceipt, Restorable,
+    Signal, Signalizable,
 };
 
 #[path = "generated/querying.rs"]
 mod generated;
+mod patience;
 
-pub use generated::{Querying, Remaining};
+pub use generated::{DIGEST, Querying, Remaining};
 pub use nexus_exchange::Opened;
-
-/// How long the querying side waits on the Nexus.
-#[derive(Clone, Copy, Debug)]
-pub enum Patience {
-    /// Each frame written within the bound; each frame read waits without a
-    /// bound for its first byte and then has the bound for the rest.
-    Progress(Duration),
-    /// Every frame written and read within one absolute deadline.
-    Until(Instant),
-}
-
-/// The time a patience leaves for the next frame.
-impl Remaining for Patience {
-    fn remaining(&self) -> Result<Duration, ExchangeError> {
-        match self {
-            Self::Progress(bound) => Ok(*bound),
-            Self::Until(deadline) => deadline
-                .checked_duration_since(Instant::now())
-                .filter(|remaining| !remaining.is_zero())
-                .ok_or_else(|| {
-                    ExchangeError::Frame(FrameError::Io(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "exchange deadline elapsed",
-                    )))
-                }),
-        }
-    }
-}
+pub use patience::Patience;
 
 /// The querying end of one connection to a Nexus socket, greeted with the
 /// contract of its query `Q`, reading deliveries of its response `R`. The

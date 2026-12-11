@@ -53,3 +53,10 @@ pub use nexus::{Rejection, Unobserved};
 pub use nexus_exchange::SocketPaths;
 pub use paired::{PairedPeer, PeerMatching};
 pub use public::{ConnectionServing, PublicConnection, PublicServing, Reply};
+
+/// The digest of this crate's root, the path a contract imports as
+/// `:nexus_serving:`. The root re-exports the types of two namespaces, its
+/// own generated one and the Nexus library's `Rejection` and `Unobserved`,
+/// so its digest composes the two: serving's, then the library's.
+pub const DIGEST: signal::ContractDigest =
+    signal::Handshake::composed(generated::DIGEST, &[nexus::DIGEST]);

@@ -154,3 +154,8 @@ pub trait ReadsKernelIdentity {
         input: N,
     ) -> alloc::string::String;
 }
+#[rustfmt::skip]
+pub const DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+    ::signal::ContractDigest(8612532792461282724i64),
+    &[],
+);

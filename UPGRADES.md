@@ -1,5 +1,38 @@
 # Upgrades
 
+## nexus 0.16.0, nexus-exchange and nexus-querying 0.10.0, nexus-serving 0.11.0 — each namespace exports its DIGEST
+
+Every crate takes signal 15.0.0 (8f608d2), datom-codec 0.41.0 (f95ddde) and
+translator 0.12.0 (79043b0), and its generated file is regenerated with
+ethos-zero 41.0.0 (ab7a180). Each crate root exports
+`pub const DIGEST: signal::ContractDigest`, so a contract that imports from
+it composes its digest:
+
+- `nexus::DIGEST`, the Library's digest, which every contract importing
+  `:nexus:Unobserved` composes;
+- `nexus_exchange::DIGEST` and `nexus_querying::DIGEST`, each crate's
+  Library;
+- `nexus_serving::DIGEST`. The root re-exports its own Library's types and
+  the Nexus library's `Rejection` and `Unobserved`, so it composes the
+  serving Library's digest, then `nexus::DIGEST`.
+
+Every one of these is a Library, so no `Contracted` impl is generated and
+no greeting changes until a contract regenerates against them. Ethos-zero
+reports the `:crate:` imports of hand-written Rust as omissions and composes
+no edge for them: `:crate:configuration`, `:crate:situation`,
+`:crate:lane` and `:crate:patience`.
+
+`Patience` moved from the nexus-querying root into a module of its own, and
+`querying.ethos` imports it from `:crate:patience:`. Its path,
+`nexus_querying::Patience`, is unchanged.
+
+Breaking, in Rust: Signal's major moves, and under `datom` the codec
+traits are 0.41.0's. To upgrade, repin these crates together with signal
+15.0.0, datom-codec f95ddde, protos e1d7e966 and translator 0.12.0. A
+hand-written `Contracted` impl writes
+`const CONTRACT_DIGEST: ContractDigest = Handshake::of_source(ETHOS).contract_digest;`,
+which greets as before.
+
 ## nexus-querying and nexus-exchange 0.9.1 — the querying side compares the digest the Nexus echoes
 
 Before, any `Greeted` receipt settled a querying connection. Now a `Greeted`

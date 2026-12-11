@@ -19,7 +19,7 @@ pub trait Querying: Sized {
     type Response;
     fn greeted<
         N: std::convert::Into<std::os::unix::net::UnixStream>,
-        O: std::convert::Into<crate::Patience>,
+        O: std::convert::Into<crate::patience::Patience>,
         P: std::convert::Into<signal::FrameCapacity>,
     >(
         input_0: N,
@@ -39,3 +39,8 @@ pub trait Querying: Sized {
         nexus_exchange::ExchangeError,
     >;
 }
+#[rustfmt::skip]
+pub const DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+    ::signal::ContractDigest(-4819851398240846098i64),
+    &[::nexus_exchange::DIGEST, ::signal::DIGEST],
+);

@@ -7,7 +7,7 @@ fn main() {
         .unwrap_or_else(|_| panic!("read"));
     let generated = file.generate().unwrap_or_else(|_| panic!("generate"));
     assert_eq!(
-        generated,
+        generated.rust,
         std::fs::read_to_string(root.join("src/generated/library.rs")).expect("generated")
     );
 }

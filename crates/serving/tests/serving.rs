@@ -19,7 +19,7 @@ use nexus_serving::{
 };
 use signal::{
     Conclusion, ContractDigest, Contracted, Delivery, ExchangeFault, FrameCapacity, FrameReading,
-    HandshakeReceipt,
+    Handshake, HandshakeReceipt,
 };
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq)]
@@ -36,7 +36,9 @@ enum Response {
 }
 
 impl Contracted for Query {
-    const CONTRACT_SOURCE: &'static str = "Signal [] [ Count.Integer Follow Set.Integer ] [] []";
+    const CONTRACT_DIGEST: ContractDigest =
+        Handshake::of_source("Signal [] [ Count.Integer Follow Set.Integer ] [] []")
+            .contract_digest;
 }
 
 struct Counter;
