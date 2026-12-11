@@ -1,5 +1,26 @@
 # Upgrades
 
+## nexus 0.17.0, nexus-exchange and nexus-querying 0.11.0, nexus-serving 0.12.0 — on signal 16.0.0
+
+Every crate takes signal 16.0.0 (f8483cd), whose `DIGEST` is generated;
+nexus-exchange and nexus-serving take translator 0.13.0 at ec49803 as
+`shared-translator`, which is on the same signal. Nothing else changes: no
+source, no generated file. Signal's major moves, so a graph that holds these
+crates holds signal 16.0.0.
+
+Each `DIGEST` that composes `signal::DIGEST`, directly or through
+`shared_translator`, moves with it:
+
+- `nexus_exchange::DIGEST`: -4333875095925934928 to -3286297581664197024;
+- `nexus_querying::DIGEST`: -1236851422125182231 to 50094721665910093;
+- `nexus_serving::DIGEST`: 2168083207305049674 to -216043409158101539.
+
+`nexus::DIGEST` imports nothing and keeps 5226117158430910724. No greeting
+changes: these are Libraries, and no contract greets with them yet.
+
+To upgrade: repin these crates together with signal 16.0.0 and translator
+0.13.0 at ec49803, the revision nexus-exchange and nexus-serving name.
+
 ## nexus 0.16.0, nexus-exchange and nexus-querying 0.10.0, nexus-serving 0.11.0 — each namespace exports its DIGEST
 
 Every crate takes signal 15.0.0 (8f608d2). nexus, nexus-exchange and
