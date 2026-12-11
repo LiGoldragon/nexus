@@ -32,3 +32,8 @@ pub struct NexusBootstrap {
     pub peer_identity: shared_translator::PeerIdentity,
     pub instance_id: InstanceId,
 }
+#[rustfmt::skip]
+pub trait TransportBounded {
+    fn transport_timeout(&self) -> std::time::Duration;
+    fn frame_capacity(&self) -> signal::FrameCapacity;
+}

@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-pub use crate::generated::{Kind, Lane};
+pub use crate::generated::{Kind, Lane, PeerCalling};
 
 /// The bytes of a frame's length prefix and its lane and kind header.
 pub const HEADER_BYTES: usize = shared_translator::unix::HEADER_BYTES;
@@ -181,12 +181,7 @@ impl<W: Write> LaneWriting for W {
     }
 }
 
-/// A connected Unix stream names the process at its other end.
-pub trait PeerCalling {
-    /// The peer's process and user, from the kernel's SO_PEERCRED.
-    fn peer_caller(&self) -> Result<shared_translator::Caller, TransportError>;
-}
-
+/// The peer's process and user, from the kernel's SO_PEERCRED.
 impl PeerCalling for UnixStream {
     fn peer_caller(&self) -> Result<shared_translator::Caller, TransportError> {
         let credentials = shared_translator::unix::peer_credentials(self)?;

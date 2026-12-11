@@ -34,6 +34,8 @@
 //! Inside the store it is copied too, and is harmless there, because it names
 //! a destination the copy is not at.
 
+use crate::generated::Relocating;
+
 /// One store's declared move: the address it was bound at, and the address it
 /// has been carried to.
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
@@ -43,10 +45,6 @@ pub struct Relocation {
 }
 
 /// A relocation is declared by naming both ends of the move.
-pub trait Relocating: Sized {
-    fn declared(origin: String, destination: String) -> Self;
-}
-
 impl Relocating for Relocation {
     fn declared(origin: String, destination: String) -> Self {
         Self {

@@ -140,5 +140,5 @@ A Nexus implements `MetaAnswering`, `PublicServing`, `TransportBounded`,
 `PeerAdmitting` and `Named` with its own bodies. Whatever Ethos can declare
 is declared in `crates/exchange/ethos/exchange.ethos` and
 `crates/serving/ethos/serving.ethos`; what is hand-written is what Ethos
-cannot name: sockets, locks and channels, durations, futures, generic
+cannot name: sockets, locks and channels, futures, generic
 methods over another contract's query, and a live `signal::Stream`.

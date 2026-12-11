@@ -1,8 +1,8 @@
 //! The meta socket's connections, served on the runtime as the public
 //! socket's are.
 //!
-//! A meta connection is a public connection whose only peer is the paired
-//! translator and whose bounds are the bootstrap admission's: its one
+//! A meta connection is a public connection that admits every peer and
+//! whose bounds are the bootstrap admission's: its one
 //! exchange on a task of its own, answered once or with every frame of a
 //! stream, and ended with `Delivery::End`. The bodies and the serving are hand-written:
 //! [`MetaAnswering::answer`] yields [`Reply`], generic over the Nexus's own
@@ -19,7 +19,8 @@ use shared_translator::Caller;
 use signal::{Contracted, Delivery, Dispatch, FrameCapacity, Restorable, Signal, Signalizable};
 
 use crate::closing::SubscriptionClosing;
-use crate::public::{ConnectionServing, PublicConnection, PublicServing, Reply, TransportBounded};
+use crate::generated::TransportBounded;
+use crate::public::{ConnectionServing, PublicConnection, PublicServing, Reply};
 
 /// The bodies a Nexus writes for its meta socket.
 pub trait MetaAnswering: Send + Sync + 'static {
@@ -44,7 +45,7 @@ pub trait MetaAnswering: Send + Sync + 'static {
     fn subscribed(frame: signal::Frame<Self::State, Self::Change>) -> Self::Response;
 }
 
-/// One accepted meta connection, from the paired translator.
+/// One accepted meta connection, from any peer.
 pub struct MetaConnection<Answering> {
     answering: PhantomData<fn() -> Answering>,
 }
@@ -53,9 +54,9 @@ pub trait MetaServing {
     type Answering: MetaAnswering;
 
     /// Serves an accepted meta connection until its exchange ends, the
-    /// translator closes it or breaks the protocol, each frame within the
+    /// peer closes it or breaks the protocol, each frame within the
     /// admission's deadline and capacity; after the greeting the connection
-    /// may be quiet before its query for as long as the translator likes, and
+    /// may be quiet before its query for as long as the peer likes, and
     /// a subscription on it goes on answering until its stream finishes.
     fn serve(
         stream: UnixStream,
@@ -107,10 +108,9 @@ impl TransportBounded for MetaBounds {
     }
 }
 
-/// A Nexus's meta bodies as the connection serving reads them: the paired
-/// translator is its only peer, admitted for every exchange, and every
-/// subscription is carried until its stream finishes or the translator
-/// abandons it.
+/// A Nexus's meta bodies as the connection serving reads them: every peer
+/// is admitted for every exchange, and every subscription is carried until
+/// its stream finishes or the peer abandons it.
 struct MetaSide<Answering> {
     answering: Arc<Answering>,
     bounds: Arc<MetaBounds>,

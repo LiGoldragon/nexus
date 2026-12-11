@@ -1,5 +1,6 @@
 Library
-[]                                                     ; imports
+[ shared_translator:[ Caller ]                         ; imports
+  crate:lane:[ TransportError ] ]
 [ ComponentName.String                                 ; types
   ComponentTitle.String
   PublicNexusSocket.String
@@ -23,5 +24,6 @@ Library
 [ Named.[ name:[ ComponentName ]                       ; traits
           title:[ ComponentTitle ] ]
   SocketNaming.[ socket_names.[ SocketNames ] ]
-  MemoryNaming.[ memory_file.[ MemoryFile ] ] ]
+  MemoryNaming.[ memory_file.[ MemoryFile ] ]
+  PeerCalling.[ peer_caller.[ Result<Caller TransportError> ] ] ]  ; a stream's peer, by SO_PEERCRED
 [ ComponentName.[ SocketNaming MemoryNaming ] ]        ; associations

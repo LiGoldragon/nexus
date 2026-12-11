@@ -72,6 +72,11 @@
               declaration = ./crates/serving/ethos/serving.ethos;
               committed = ./crates/serving/src/generated/serving.rs;
             };
+            querying-generated = contract {
+              name = "querying";
+              declaration = ./crates/querying/ethos/querying.ethos;
+              committed = ./crates/querying/src/generated/querying.rs;
+            };
             library-generated = contract {
               name = "library";
               declaration = ./crates/nexus/ethos/library.ethos;

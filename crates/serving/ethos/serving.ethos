@@ -1,9 +1,12 @@
 Library
 [ shared_translator:[ Place PeerIdentity ]             ; imports
-  nexus_exchange:[ Admission ] ]
+  nexus_exchange:[ Admission ]
+  signal:[ FrameCapacity ]
+  std:time:[ Duration ] ]
 [ Closing.[ Finished Withdrawn Abandoned ]             ; types
   Continuation.[ Going Ended ]
   InstanceId.String                                    ; one run of the Nexus
   NexusBootstrap.{ Place Admission PeerIdentity InstanceId } ]  ; the frame a Nexus starts with
-[]                                                     ; traits
+[ TransportBounded.[ transport_timeout.[ Duration ]   ; traits: the bounds the public socket is served within,
+                     frame_capacity.[ FrameCapacity ] ] ]  ;   a frame written, or a begun one read, within the timeout
 []                                                     ; associations

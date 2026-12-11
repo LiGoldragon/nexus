@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "nexus"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "datom-codec 0.33.1",
  "ethos-zero 30.0.0",
@@ -332,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-exchange"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "datom-codec 0.33.1",
  "libc",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-querying"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "nexus-exchange",
  "rkyv",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-serving"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "datom-codec 0.33.1",
  "futures-channel",

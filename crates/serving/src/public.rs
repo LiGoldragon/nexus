@@ -3,28 +3,18 @@
 use std::future::Future;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
-use std::time::Duration;
 
 use nexus_exchange::lane::PeerCalling;
 use nexus_exchange::{ExchangeError, Named, ValueRestoring};
 use shared_translator::Caller;
 use signal::{
-    Conclusion, Contracted, Delivery, Dispatch, ExchangeFault, FrameBody, FrameCapacity,
-    FrameError, HandshakeReceipt, Restorable, Signal, Signalizable,
+    Conclusion, Contracted, Delivery, Dispatch, ExchangeFault, FrameBody, FrameError,
+    HandshakeReceipt, Restorable, Signal, Signalizable,
 };
 
 use crate::asynchronous::{AsyncFrameReading, AsyncValueWriting};
 use crate::closing::{Closable, SubscriptionClosing};
-use crate::generated::{Closing, Continuation};
-
-/// The bounds a configured Nexus serves its public socket within.
-pub trait TransportBounded {
-    /// The deadline every frame is written within, and the rest of a begun
-    /// frame read within.
-    fn transport_timeout(&self) -> Duration;
-
-    fn frame_capacity(&self) -> FrameCapacity;
-}
+use crate::generated::{Closing, Continuation, TransportBounded};
 
 /// How a public exchange is answered: once, or with every frame of a stream
 /// until it finishes. Either way the exchange ends with `Delivery::End`.

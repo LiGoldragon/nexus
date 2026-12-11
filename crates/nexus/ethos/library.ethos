@@ -18,5 +18,9 @@ Library
                [ create:{ [ State Capacity ] [ Result<Self CapacityRefusal> ] }
                  publish.{ [ Change ] [ Reached ] }
                  resize!{ [ Capacity ] [ Result<Reached CapacityRefusal> ] }
-                 open.[ Stream<State Change> ] ] } ]
+                 open.[ Stream<State Change> ] ] }
+  Relocating.{ [ Sized ]             ; a move is declared by naming both ends of it
+               []
+               []
+               [ declared:{ [ String String ] [ Self ] } ] } ]  ; origin, then destination
 []

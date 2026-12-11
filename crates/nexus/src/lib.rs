@@ -19,8 +19,8 @@ mod situation;
 
 pub use configuration::{Configurable, ConfigurationState, ConfigurationTransitionError};
 pub use generated::{
-    Capacity, CapacityRefusal, Publishing, Reached, Rejection, Subscribable, Unobserved,
+    Capacity, CapacityRefusal, Publishing, Reached, Rejection, Relocating, Subscribable, Unobserved,
 };
 pub use publisher::Publisher;
-pub use relocation::{Relocated, Relocating, Relocation};
+pub use relocation::{Relocated, Relocation};
 pub use situation::{Bearing, Identifying, Situated, Situating, Situation, StoreIdentity};

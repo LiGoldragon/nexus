@@ -1,0 +1,6 @@
+Library
+[ nexus_exchange:[ ExchangeError ]                     ; imports
+  std:time:[ Duration ] ]
+[]                                                     ; types
+[ Remaining.[ remaining.[ Result<Duration ExchangeError> ] ] ]  ; traits: the time a patience leaves for the next frame
+[]                                                     ; associations

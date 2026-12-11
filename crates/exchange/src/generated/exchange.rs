@@ -102,6 +102,12 @@ pub trait MemoryNaming {
     fn memory_file(&self) -> MemoryFile;
 }
 #[rustfmt::skip]
+pub trait PeerCalling {
+    fn peer_caller(
+        &self,
+    ) -> std::result::Result<shared_translator::Caller, crate::lane::TransportError>;
+}
+#[rustfmt::skip]
 const _: () = {
     fn assert_componentname_socketnaming<T: SocketNaming>() {}
     let _ = assert_componentname_socketnaming::<ComponentName>;

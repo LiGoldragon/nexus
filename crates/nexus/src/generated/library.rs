@@ -57,3 +57,9 @@ pub trait Publishing {
     ) -> std::result::Result<Reached, CapacityRefusal>;
     fn open(&self) -> signal::Stream<Self::State, Self::Change>;
 }
+#[rustfmt::skip]
+pub trait Relocating: Sized {
+    fn declared(input_0: String, input_1: String) -> Self
+    where
+        Self: Sized;
+}

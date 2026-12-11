@@ -9,6 +9,10 @@
 //! exchange the same way: each answer, until its end. A second query is a
 //! second connection. The connection is blocking; how long it waits is its
 //! [`Patience`].
+//!
+//! The traits declared in `ethos/querying.ethos` are generated into
+//! `src/generated/querying.rs` by ethos-zero; the flake's check refuses a
+//! committed generation that differs from what the source generates.
 
 #![forbid(unsafe_code)]
 
@@ -25,6 +29,11 @@ use signal::{
     Restorable, Signal, Signalizable,
 };
 
+#[path = "generated/querying.rs"]
+mod generated;
+
+pub use generated::Remaining;
+
 /// How long the querying side waits on the Nexus.
 #[derive(Clone, Copy, Debug)]
 pub enum Patience {
@@ -36,10 +45,6 @@ pub enum Patience {
 }
 
 /// The time a patience leaves for the next frame.
-pub trait Remaining {
-    fn remaining(&self) -> Result<Duration, ExchangeError>;
-}
-
 impl Remaining for Patience {
     fn remaining(&self) -> Result<Duration, ExchangeError> {
         match self {
