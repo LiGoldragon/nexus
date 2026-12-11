@@ -1092,7 +1092,7 @@ rec {
       };
       "nexus-serving" = rec {
         crateName = "nexus-serving";
-        version = "0.10.0";
+        version = "0.10.1";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/serving; };
         libName = "nexus_serving";
@@ -1117,7 +1117,7 @@ rec {
           {
             name = "mio";
             packageId = "mio";
-            features = [ "log" ];
+            features = [ "log" "net" ];
           }
           {
             name = "nexus";
@@ -1161,6 +1161,11 @@ rec {
           {
             name = "nexus-querying";
             packageId = "nexus-querying";
+          }
+          {
+            name = "nix";
+            packageId = "nix";
+            features = [ "signal" ];
           }
           {
             name = "tokio";
@@ -1225,7 +1230,7 @@ rec {
           "user" = [ "feature" ];
           "zerocopy" = [ "fs" "uio" ];
         };
-        resolvedDefaultFeatures = [ "default" "memoffset" "poll" "socket" ];
+        resolvedDefaultFeatures = [ "default" "memoffset" "poll" "process" "signal" "socket" ];
       };
       "once_cell" = rec {
         crateName = "once_cell";

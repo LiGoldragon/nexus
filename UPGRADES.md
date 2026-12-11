@@ -1,5 +1,17 @@
 # Upgrades
 
+## nexus-serving 0.10.1 — restart at a socket left by a dead process
+
+`OwnedListener::bind` now recovers a Unix stream socket left in the runtime
+directory after SIGTERM, SIGKILL or a crash. On a bind collision it probes
+the socket without blocking: connection refused identifies a stale socket;
+a live listener, even with a full backlog, stays in place. A regular file or
+symlink is not a stale socket. Normal shutdown still removes only the file
+the listener bound.
+
+To upgrade: nothing. No migration, no sidecar file and no manual socket
+removal is needed, and the runtime directory needs nothing new.
+
 ## nexus 0.15.0, nexus-exchange and nexus-querying 0.9.0, nexus-serving 0.10.0 — the hand-written traits declared in Ethos
 
 The last fourteen hand-written traits of the nexus crates are declared in
