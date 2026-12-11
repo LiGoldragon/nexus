@@ -34,7 +34,7 @@
 //! Inside the store it is copied too, and is harmless there, because it names
 //! a destination the copy is not at.
 
-use crate::generated::Relocating;
+use crate::generated::{Relocated, Relocating};
 
 /// One store's declared move: the address it was bound at, and the address it
 /// has been carried to.
@@ -55,24 +55,15 @@ impl Relocating for Relocation {
 }
 
 /// A declared relocation names its two addresses, and says whether a
-/// particular open is the move it declared.
-pub trait Relocated {
-    fn origin(&self) -> &str;
-    fn destination(&self) -> &str;
-
-    /// Whether this declaration honours the open now being refused: the store
-    /// records having been bound at `recorded_store_path` and has been opened
-    /// at `opened_store_path`.
-    fn admits(&self, recorded_store_path: &str, opened_store_path: &str) -> bool;
-}
-
+/// particular open is the move it declared: the store records having been
+/// bound at the recorded store path and has been opened at the opened one.
 impl Relocated for Relocation {
-    fn origin(&self) -> &str {
-        &self.origin
+    fn origin(&self) -> String {
+        self.origin.clone()
     }
 
-    fn destination(&self) -> &str {
-        &self.destination
+    fn destination(&self) -> String {
+        self.destination.clone()
     }
 
     /// Both ends must match, and they must differ from each other.
@@ -85,9 +76,13 @@ impl Relocated for Relocation {
     /// never refused: a store opened where it records itself is not carried,
     /// so such a declaration can only be a forgery aimed at some other open,
     /// and refusing it costs a legitimate owner nothing.
-    fn admits(&self, recorded_store_path: &str, opened_store_path: &str) -> bool {
+    fn admits<Recorded: AsRef<str>, Opened: AsRef<str>>(
+        &self,
+        recorded_store_path: Recorded,
+        opened_store_path: Opened,
+    ) -> bool {
         self.origin != self.destination
-            && self.origin == recorded_store_path
-            && self.destination == opened_store_path
+            && self.origin == recorded_store_path.as_ref()
+            && self.destination == opened_store_path.as_ref()
     }
 }

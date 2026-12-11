@@ -31,7 +31,7 @@ pub use exchange::{
 };
 pub use generated::{
     Admission, ComponentName, ComponentTitle, FrameCapacityBytes, FrameDeadlineMilliseconds, Kind,
-    Lane, MemoryFile, MemoryNaming, MetaNexusSocket, MetaTranslatorSocket, Named,
+    Lane, MemoryFile, MemoryNaming, MetaNexusSocket, MetaTranslatorSocket, Named, Opened,
     PublicNexusSocket, PublicTranslatorSocket, RetryDelayMilliseconds, SocketNames, SocketNaming,
     Unasked,
 };

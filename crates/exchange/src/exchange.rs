@@ -20,6 +20,7 @@ use signal::{
 
 use crate::DeadlineStream;
 use crate::generated::Unasked;
+pub use crate::generated::{EndingFrameReading, IdleFrameReading};
 
 /// What goes wrong for one side of an exchange connection.
 #[derive(Debug)]
@@ -62,22 +63,14 @@ impl From<ExchangeFault> for ExchangeError {
     }
 }
 
-/// A byte source that bounds its own waits, read one whole Signal frame at a
-/// time.
-pub trait EndingFrameReading {
-    /// Reads one whole Signal frame. `None` is the peer closing between
-    /// frames.
-    fn read_frame_or_end(
-        &mut self,
-        capacity: FrameCapacity,
-    ) -> Result<Option<FrameBody>, FrameError>;
-}
-
+/// A byte source that bounds its own waits is read one whole Signal frame at
+/// a time. `None` is the peer closing between frames.
 impl<R: Read> EndingFrameReading for R {
-    fn read_frame_or_end(
+    fn read_frame_or_end<Capacity: Into<FrameCapacity>>(
         &mut self,
-        capacity: FrameCapacity,
+        capacity: Capacity,
     ) -> Result<Option<FrameBody>, FrameError> {
+        let capacity = capacity.into();
         let mut first = 0_u8;
         loop {
             match self.read(std::slice::from_mut(&mut first)) {
@@ -90,25 +83,18 @@ impl<R: Read> EndingFrameReading for R {
     }
 }
 
-/// An exchange connection, quiet for as long as its exchanges are.
-pub trait IdleFrameReading {
-    /// Reads one whole Signal frame. The wait for its first byte is
-    /// unbounded; once the frame has begun, the rest of it has one absolute
-    /// progress deadline, so a partial or drip-fed frame cannot hold the
-    /// connection. `None` is the peer closing between frames.
-    fn read_frame_after_idle(
-        &self,
-        progress: Duration,
-        capacity: FrameCapacity,
-    ) -> Result<Option<FrameBody>, FrameError>;
-}
-
+/// An exchange connection, quiet for as long as its exchanges are, reads one
+/// whole Signal frame: the wait for its first byte is unbounded; once the
+/// frame has begun, the rest of it has one absolute progress deadline, so a
+/// partial or drip-fed frame cannot hold the connection. `None` is the peer
+/// closing between frames.
 impl IdleFrameReading for UnixStream {
-    fn read_frame_after_idle(
+    fn read_frame_after_idle<Progress: Into<Duration>, Capacity: Into<FrameCapacity>>(
         &self,
-        progress: Duration,
-        capacity: FrameCapacity,
+        progress: Progress,
+        capacity: Capacity,
     ) -> Result<Option<FrameBody>, FrameError> {
+        let (progress, capacity) = (progress.into(), capacity.into());
         let mut idle = self.try_clone()?;
         idle.set_read_timeout(None)?;
         let mut first = 0_u8;

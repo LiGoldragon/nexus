@@ -52,3 +52,11 @@ pub trait TransportBounded {
     fn transport_timeout(&self) -> std::time::Duration;
     fn frame_capacity(&self) -> signal::FrameCapacity;
 }
+#[rustfmt::skip]
+pub trait BootstrapReading: Sized {
+    fn read_bootstrap<N: std::io::Read>(
+        input: N,
+    ) -> core::result::Result<Self, nexus_exchange::ExchangeError>
+    where
+        Self: Sized;
+}

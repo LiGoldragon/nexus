@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-pub use crate::generated::{Kind, Lane, PeerCalling};
+pub use crate::generated::{IdleLaneReading, Kind, Lane, LaneReading, PeerCalling, Textual};
 
 /// The bytes of a frame's length prefix and its lane and kind header.
 pub const HEADER_BYTES: usize = shared_translator::unix::HEADER_BYTES;
@@ -25,12 +25,16 @@ pub struct Frame {
 }
 
 /// A frame on a text lane carries UTF-8 text.
-pub trait Textual {
-    fn text(&self) -> Result<&str, TransportError>;
+impl Textual for Frame {
+    fn text(&self) -> Result<String, TransportError> {
+        self.utf8().map(str::to_owned)
+    }
 }
 
-impl Textual for Frame {
-    fn text(&self) -> Result<&str, TransportError> {
+impl Frame {
+    /// The text a text lane frame carries, read in place: the frame checks
+    /// it without copying it.
+    fn utf8(&self) -> Result<&str, TransportError> {
         match self.lane {
             Lane::PublicText | Lane::MetaText => {
                 std::str::from_utf8(&self.payload).map_err(|_| TransportError::InvalidUtf8)
@@ -88,42 +92,33 @@ pub struct IncompleteSubmission {
     pub error: TransportError,
 }
 
-/// A byte source read one lane frame at a time.
-pub trait LaneReading {
-    /// Reads one lane frame, refusing one larger than `admission_limit` before
-    /// its body, an unknown lane or kind, and text that is not UTF-8.
-    fn read_lane_frame(&mut self, admission_limit: usize) -> Result<Frame, TransportError>;
-}
-
+/// A byte source is read one lane frame at a time, refusing one larger than
+/// the admission limit before its body, an unknown lane or kind, and text
+/// that is not UTF-8.
 impl<R: Read> LaneReading for R {
-    fn read_lane_frame(&mut self, admission_limit: usize) -> Result<Frame, TransportError> {
-        let raw = shared_translator::unix::read_frame(self, admission_limit)?;
+    fn read_lane_frame<Limit: Into<usize>>(
+        &mut self,
+        admission_limit: Limit,
+    ) -> Result<Frame, TransportError> {
+        let raw = shared_translator::unix::read_frame(self, admission_limit.into())?;
         checked(raw)
     }
 }
 
-/// A stream whose answer may be long in coming.
-pub trait IdleLaneReading {
-    /// Waits without an idle deadline for the first response byte, then
-    /// bounds all remaining frame progress by one absolute deadline. `None`
-    /// is the peer closing before the frame began.
-    fn read_lane_frame_after_idle(
-        self,
-        progress_timeout: Duration,
-        admission_limit: usize,
-    ) -> Result<Option<Frame>, TransportError>;
-}
-
+/// A stream whose answer may be long in coming waits without an idle
+/// deadline for the first response byte, then bounds all remaining frame
+/// progress by one absolute deadline. `None` is the peer closing before the
+/// frame began.
 impl IdleLaneReading for UnixStream {
-    fn read_lane_frame_after_idle(
-        self,
-        progress_timeout: Duration,
-        admission_limit: usize,
+    fn read_lane_frame_after_idle<Progress: Into<Duration>, Limit: Into<usize>>(
+        stream: Self,
+        progress_timeout: Progress,
+        admission_limit: Limit,
     ) -> Result<Option<Frame>, TransportError> {
         let Some(raw) = shared_translator::unix::read_frame_after_idle(
-            self,
-            progress_timeout,
-            admission_limit,
+            stream,
+            progress_timeout.into(),
+            admission_limit.into(),
         )?
         else {
             return Ok(None);
@@ -157,7 +152,7 @@ impl<W: Write> LaneWriting for W {
         admission_limit: usize,
     ) -> Result<(), TransportError> {
         if matches!(frame.lane, Lane::PublicText | Lane::MetaText) {
-            frame.text()?;
+            frame.utf8()?;
         }
         shared_translator::unix::write_frame(self, &raw(frame), admission_limit).map_err(Into::into)
     }
@@ -169,7 +164,7 @@ impl<W: Write> LaneWriting for W {
     ) -> Result<(), IncompleteSubmission> {
         if matches!(frame.lane, Lane::PublicText | Lane::MetaText) {
             frame
-                .text()
+                .utf8()
                 .map_err(|error| IncompleteSubmission { written: 0, error })?;
         }
         shared_translator::unix::write_frame_witness(self, &raw(frame), admission_limit).map_err(
@@ -199,7 +194,7 @@ fn checked(raw: shared_translator::unix::Frame) -> Result<Frame, TransportError>
         payload: raw.payload,
     };
     if matches!(frame.lane, Lane::PublicText | Lane::MetaText) {
-        frame.text()?;
+        frame.utf8()?;
     }
     Ok(frame)
 }
@@ -263,7 +258,10 @@ mod tests {
         let mut bytes = Vec::new();
         bytes.write_lane_frame(&frame, 128).expect("write");
         assert_eq!(u32::from_be_bytes(bytes[..4].try_into().unwrap()), 11);
-        assert_eq!(Cursor::new(bytes).read_lane_frame(128).unwrap(), frame);
+        assert_eq!(
+            Cursor::new(bytes).read_lane_frame(128_usize).unwrap(),
+            frame
+        );
     }
 
     #[test]
@@ -276,14 +274,17 @@ mod tests {
         let mut bytes = Vec::new();
         bytes.write_lane_frame(&ended, 128).expect("write");
         assert_eq!(bytes[5], 3);
-        assert_eq!(Cursor::new(bytes).read_lane_frame(128).unwrap(), ended);
+        assert_eq!(
+            Cursor::new(bytes).read_lane_frame(128_usize).unwrap(),
+            ended
+        );
     }
 
     #[test]
     fn rejects_oversize_before_reading_body() {
         let mut bytes = Cursor::new((129_u32).to_be_bytes().to_vec());
         assert!(matches!(
-            bytes.read_lane_frame(128),
+            bytes.read_lane_frame(128_usize),
             Err(TransportError::TooLarge)
         ));
     }
@@ -301,7 +302,7 @@ mod tests {
         ));
         let mut unknown = vec![0, 0, 0, 2, 9, 0];
         assert!(matches!(
-            Cursor::new(&mut unknown).read_lane_frame(128),
+            Cursor::new(&mut unknown).read_lane_frame(128_usize),
             Err(TransportError::UnknownLane(9))
         ));
     }
@@ -367,8 +368,7 @@ mod tests {
         });
         let began = std::time::Instant::now();
         assert_eq!(
-            reader
-                .read_lane_frame_after_idle(Duration::from_millis(10), 64)
+            UnixStream::read_lane_frame_after_idle(reader, Duration::from_millis(10), 64_usize)
                 .expect("idle response"),
             Some(expected)
         );
@@ -385,7 +385,7 @@ mod tests {
         });
         let began = std::time::Instant::now();
         assert!(matches!(
-            reader.read_lane_frame_after_idle(Duration::from_millis(15), 64),
+            UnixStream::read_lane_frame_after_idle(reader, Duration::from_millis(15), 64_usize),
             Err(TransportError::Io(_))
         ));
         assert!(began.elapsed() < Duration::from_millis(70));

@@ -47,15 +47,13 @@ fn a_store_identity_names_the_file_the_filesystem_named() {
 #[test]
 fn a_path_with_no_file_at_it_has_an_address_but_no_identity() {
     let directory = tempfile::tempdir().expect("isolated store directory");
-    let identity = StoreIdentity::of(&directory.path().join("absent.sema"));
+    let identity = StoreIdentity::of(directory.path().join("absent.sema"));
     assert!(
         !identity.is_named(),
         "there is no file for the filesystem to name"
     );
     assert!(
-        !identity.is_same_file(&StoreIdentity::of(
-            &directory.path().join("also-absent.sema")
-        )),
+        !identity.is_same_file(StoreIdentity::of(directory.path().join("also-absent.sema"))),
         "and two unnamed identities are not the same file: an absence is not \
          a thing two paths can share"
     );
@@ -84,7 +82,7 @@ fn a_copy_is_a_different_file_however_alike_its_contents() {
     std::fs::copy(first.path(), &copy_path).expect("copy the store the way a backup would");
 
     assert!(
-        !first.is_same_file(&StoreIdentity::of(&copy_path)),
+        !first.is_same_file(StoreIdentity::of(&copy_path)),
         "identical bytes are not an identity; a copy is a second claimant"
     );
 }
@@ -178,7 +176,7 @@ fn a_different_file_at_a_new_address_has_been_carried() {
     std::fs::copy(store.path(), &copy_path).expect("copy the store");
 
     assert_eq!(
-        situation.bearing(&StoreIdentity::of(&copy_path)),
+        situation.bearing(StoreIdentity::of(&copy_path)),
         Bearing::Carried,
         "two files now bear one record, and binding the socket paths it \
          carries would take them from the Nexus still running at the \
@@ -201,7 +199,7 @@ fn a_cross_filesystem_move_is_indistinguishable_from_a_copy_and_is_carried() {
     std::fs::remove_file(store.path()).expect("and remove the original");
 
     assert_eq!(
-        situation.bearing(&StoreIdentity::of(&moved_path)),
+        situation.bearing(StoreIdentity::of(&moved_path)),
         Bearing::Carried,
         "the origin being gone is evidence and not consent: an `rm` and the \
          second half of an `mv` leave the same absence behind"

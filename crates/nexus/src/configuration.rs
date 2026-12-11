@@ -4,6 +4,8 @@
 //! configuration record. This module owns the lifecycle rule applied inside
 //! that Sema write boundary.
 
+use crate::generated::{Applied, Configurable};
+
 /// The persisted standard Nexus configuration metadata.
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ConfigurationState<Configuration> {
@@ -18,27 +20,12 @@ pub enum ConfigurationTransitionError {
     OrdinaryConfigureClosed,
 }
 
-/// Capability to apply the standard Nexus configuration transitions.
+/// The standard Nexus configuration transitions.
 ///
 /// Ordinary Configure remains available until a meta Configure occurs. Only
-/// the meta surface can close or reopen ordinary Configure.
-pub trait Configurable<Configuration> {
-    /// Seed a fresh Sema with the executable's built-in default.
-    fn from_default(desired_configuration: Configuration) -> Self
-    where
-        Self: Sized;
-
-    fn desired_configuration(&self) -> &Configuration;
-    fn meta_configure_occurred(&self) -> bool;
-    fn ordinary_configure_if_unset(
-        &mut self,
-        configuration: Configuration,
-    ) -> Result<(), ConfigurationTransitionError>;
-    fn meta_configure(&mut self, configuration: Configuration);
-    fn meta_reverse(&mut self);
-}
-
-impl<Configuration> Configurable<Configuration> for ConfigurationState<Configuration> {
+/// the meta surface can close or reopen ordinary Configure. A fresh Sema is
+/// seeded with the executable's built-in default.
+impl<Configuration: Clone> Configurable<Configuration> for ConfigurationState<Configuration> {
     fn from_default(desired_configuration: Configuration) -> Self {
         Self {
             desired_configuration,
@@ -46,8 +33,8 @@ impl<Configuration> Configurable<Configuration> for ConfigurationState<Configura
         }
     }
 
-    fn desired_configuration(&self) -> &Configuration {
-        &self.desired_configuration
+    fn desired_configuration(&self) -> Configuration {
+        self.desired_configuration.clone()
     }
 
     fn meta_configure_occurred(&self) -> bool {
@@ -57,12 +44,12 @@ impl<Configuration> Configurable<Configuration> for ConfigurationState<Configura
     fn ordinary_configure_if_unset(
         &mut self,
         configuration: Configuration,
-    ) -> Result<(), ConfigurationTransitionError> {
+    ) -> Result<Applied, ConfigurationTransitionError> {
         if self.meta_configure_occurred {
             return Err(ConfigurationTransitionError::OrdinaryConfigureClosed);
         }
         self.desired_configuration = configuration;
-        Ok(())
+        Ok(Applied {})
     }
 
     fn meta_configure(&mut self, configuration: Configuration) {
@@ -85,17 +72,17 @@ mod tests {
         state
             .ordinary_configure_if_unset("ordinary")
             .expect("ordinary Configure is open on a fresh Sema");
-        assert_eq!(state.desired_configuration(), &"ordinary");
+        assert_eq!(state.desired_configuration(), "ordinary");
         assert!(!state.meta_configure_occurred());
 
         state.meta_configure("meta");
-        assert_eq!(state.desired_configuration(), &"meta");
+        assert_eq!(state.desired_configuration(), "meta");
         assert!(state.meta_configure_occurred());
         assert_eq!(
             state.ordinary_configure_if_unset("refused"),
             Err(ConfigurationTransitionError::OrdinaryConfigureClosed)
         );
-        assert_eq!(state.desired_configuration(), &"meta");
+        assert_eq!(state.desired_configuration(), "meta");
     }
 
     #[test]
@@ -107,7 +94,7 @@ mod tests {
         state
             .ordinary_configure_if_unset("ordinary again")
             .expect("meta reversal reopens ordinary Configure");
-        assert_eq!(state.desired_configuration(), &"ordinary again");
+        assert_eq!(state.desired_configuration(), "ordinary again");
     }
 
     #[test]

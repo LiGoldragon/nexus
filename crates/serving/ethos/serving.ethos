@@ -1,12 +1,15 @@
 Library
 [ :shared_translator:[ Place PeerIdentity ]            ; imports
-  :nexus_exchange:[ Admission ]
+  :nexus_exchange:[ Admission ExchangeError ]
   :signal:[ FrameCapacity ]
+  :std:io:[ Read ]
   :std:time:[ Duration ] ]
 [ Closing.[ Finished Withdrawn Abandoned ]             ; types
   Continuation.[ Going Ended ]
   InstanceId.String                                    ; one run of the Nexus
   NexusBootstrap.{ Place Admission PeerIdentity InstanceId } ]  ; the frame a Nexus starts with
 [ TransportBounded.[ transport_timeout.[ Duration ]   ; traits: the bounds the public socket is served within,
-                     frame_capacity.[ FrameCapacity ] ] ]  ;   a frame written, or a begun one read, within the timeout
+                     frame_capacity.[ FrameCapacity ] ]  ;   a frame written, or a begun one read, within the timeout
+  BootstrapReading.{ [ Sized ] [] []                 ; the one bootstrap frame the pair launcher writes,
+                     [ read_bootstrap:{ [ Read ] [ Result<Self ExchangeError> ] } ] } ]  ;   read within Signal's largest frame
 []                                                     ; associations

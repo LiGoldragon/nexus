@@ -26,7 +26,11 @@
 //! It is universal: every Nexus binds sockets it must not steal, and every
 //! Nexus's store can be copied.
 
+use std::borrow::Borrow;
 use std::path::Path;
+
+use crate::generated::ReadsKernelIdentity;
+pub use crate::generated::{Identifying, Situated, Situating};
 
 /// A store file as the filesystem names it, together with the address it was
 /// reached by.
@@ -42,27 +46,16 @@ pub struct StoreIdentity {
 }
 
 /// A path is asked what file is at it, and the answer says whether two paths
-/// lead to one file.
-pub trait Identifying: Sized {
-    fn of(store_path: &Path) -> Self;
-    fn path(&self) -> &str;
-    fn device(&self) -> u64;
-    fn inode(&self) -> u64;
-
-    /// Whether the filesystem named a file at this address.
-    fn is_named(&self) -> bool;
-
-    /// Whether these two addresses lead to one file.
-    fn is_same_file(&self, other: &Self) -> bool;
-}
-
+/// lead to one file: whether the filesystem named a file at an address, and
+/// whether two addresses lead to one file.
 impl Identifying for StoreIdentity {
     /// A path with no file at it keeps its address and gets no identity,
     /// rather than refusing: the callers that matter ask about a store the
     /// engine has already opened, and the one that does not — an operator's
     /// tool asking about an address — wants to be told there is nothing there
     /// in its own words.
-    fn of(store_path: &Path) -> Self {
+    fn of<StorePath: AsRef<Path>>(store_path: StorePath) -> Self {
+        let store_path = store_path.as_ref();
         let named = std::fs::metadata(store_path).ok().map(|stat| {
             use std::os::unix::fs::MetadataExt;
             (stat.dev(), stat.ino())
@@ -75,8 +68,8 @@ impl Identifying for StoreIdentity {
         }
     }
 
-    fn path(&self) -> &str {
-        &self.path
+    fn path(&self) -> String {
+        self.path.clone()
     }
 
     fn device(&self) -> u64 {
@@ -94,7 +87,8 @@ impl Identifying for StoreIdentity {
     /// Two unnamed identities are never the same file: an absence is not
     /// something two addresses can share, and treating it as one would let
     /// every unreadable identity match every other.
-    fn is_same_file(&self, other: &Self) -> bool {
+    fn is_same_file<Other: Borrow<Self>>(&self, other: Other) -> bool {
+        let other = other.borrow();
         self.is_named()
             && other.is_named()
             && self.device == other.device
@@ -116,23 +110,6 @@ pub enum Bearing {
     Carried,
 }
 
-/// A recorded situation answers where its Nexus was, and what to make of
-/// where its store is now.
-pub trait Situated {
-    fn store(&self) -> &StoreIdentity;
-    fn bound_socket_vector(&self) -> &[String];
-    fn process_id(&self) -> i64;
-    fn boot_identity(&self) -> &str;
-    fn host_identity(&self) -> &str;
-
-    fn bearing(&self, opened: &StoreIdentity) -> Bearing;
-}
-
-/// The record a Nexus writes once its sockets are bound.
-pub trait Situating: Sized {
-    fn situated(store: StoreIdentity, bound_socket_vector: Vec<String>) -> Self;
-}
-
 /// Where a Nexus process was actually situated: written at bind, never read
 /// as configuration.
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
@@ -151,9 +128,12 @@ impl Situating for Situation {
     /// identity is passed in, because the caller is the one holding the store
     /// it actually opened and re-deriving it here would ask the filesystem a
     /// second time about a file that may have changed in between.
-    fn situated(store: StoreIdentity, bound_socket_vector: Vec<String>) -> Self {
+    fn situated<Store: Into<StoreIdentity>>(
+        store: Store,
+        bound_socket_vector: Vec<String>,
+    ) -> Self {
         Self {
-            store,
+            store: store.into(),
             bound_socket_vector,
             process_id: i64::from(std::process::id()),
             boot_identity: Self::read_kernel_identity("/proc/sys/kernel/random/boot_id"),
@@ -170,37 +150,35 @@ impl Situating for Situation {
 /// so an unreadable one costs a reader some context and costs the guard
 /// nothing. A kernel without these files would otherwise make every Nexus
 /// unstartable for the sake of a field nothing decides on.
-trait ReadsKernelIdentity {
-    fn read_kernel_identity(path: &str) -> String;
-}
-
 impl ReadsKernelIdentity for Situation {
-    fn read_kernel_identity(path: &str) -> String {
+    fn read_kernel_identity<KernelPath: AsRef<Path>>(path: KernelPath) -> String {
         std::fs::read_to_string(path)
             .map(|identity| identity.trim().to_owned())
             .unwrap_or_default()
     }
 }
 
+/// A recorded situation answers where its Nexus was, and what to make of
+/// where its store is now.
 impl Situated for Situation {
-    fn store(&self) -> &StoreIdentity {
-        &self.store
+    fn store(&self) -> StoreIdentity {
+        self.store.clone()
     }
 
-    fn bound_socket_vector(&self) -> &[String] {
-        &self.bound_socket_vector
+    fn bound_socket_vector(&self) -> Vec<String> {
+        self.bound_socket_vector.clone()
     }
 
     fn process_id(&self) -> i64 {
         self.process_id
     }
 
-    fn boot_identity(&self) -> &str {
-        &self.boot_identity
+    fn boot_identity(&self) -> String {
+        self.boot_identity.clone()
     }
 
-    fn host_identity(&self) -> &str {
-        &self.host_identity
+    fn host_identity(&self) -> String {
+        self.host_identity.clone()
     }
 
     /// The address decides first, and the file decides second.
@@ -219,8 +197,9 @@ impl Situated for Situation {
     /// different file is a copy as far as anything here can tell — including
     /// when it is a move that crossed a filesystem, which arrives as new
     /// bytes in a new file exactly as a duplication does.
-    fn bearing(&self, opened: &StoreIdentity) -> Bearing {
-        if self.store.path() == opened.path() {
+    fn bearing<Opened: Borrow<StoreIdentity>>(&self, opened: Opened) -> Bearing {
+        let opened = opened.borrow();
+        if self.store.path == opened.path {
             Bearing::Settled
         } else if self.store.is_same_file(opened) {
             Bearing::Moved

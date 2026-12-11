@@ -32,7 +32,8 @@ use signal::{
 #[path = "generated/querying.rs"]
 mod generated;
 
-pub use generated::Remaining;
+pub use generated::{Querying, Remaining};
+pub use nexus_exchange::Opened;
 
 /// How long the querying side waits on the Nexus.
 #[derive(Clone, Copy, Debug)]
@@ -72,27 +73,10 @@ pub struct QueryingConnection<Q, R> {
     contract: PhantomData<fn(Q) -> R>,
 }
 
-/// What the querying end of a connection does.
-pub trait Querying: Sized {
-    type Query;
-    type Response;
-
-    /// Greets a connected stream and waits for the Nexus to settle the
-    /// contract.
-    fn greeted(
-        stream: UnixStream,
-        patience: Patience,
-        capacity: FrameCapacity,
-    ) -> Result<Self, ExchangeError>;
-
-    /// Opens the connection's one exchange with its query.
-    fn open(&mut self, query: Self::Query) -> Result<(), ExchangeError>;
-
-    /// The next frame the Nexus delivers, or `None` when it closed the
-    /// connection between frames.
-    fn delivery(&mut self) -> Result<Option<Delivery<Self::Response>>, ExchangeError>;
-}
-
+/// What the querying end of a connection does: it greets a connected stream
+/// and waits for the Nexus to settle the contract, opens the connection's one
+/// exchange with its query, and reads the next frame the Nexus delivers,
+/// `None` when it closed the connection between frames.
 impl<Q, R> Querying for QueryingConnection<Q, R>
 where
     Q: Contracted,
@@ -104,15 +88,15 @@ where
     type Query = Q;
     type Response = R;
 
-    fn greeted(
-        stream: UnixStream,
-        patience: Patience,
-        capacity: FrameCapacity,
+    fn greeted<Stream: Into<UnixStream>, Waiting: Into<Patience>, Capacity: Into<FrameCapacity>>(
+        stream: Stream,
+        patience: Waiting,
+        capacity: Capacity,
     ) -> Result<Self, ExchangeError> {
         let mut connection = Self {
-            stream,
-            patience,
-            capacity,
+            stream: stream.into(),
+            patience: patience.into(),
+            capacity: capacity.into(),
             contract: PhantomData,
         };
         connection.dispatch(&Dispatch::Greet(Q::greeting()))?;
@@ -132,8 +116,8 @@ where
         }
     }
 
-    fn open(&mut self, query: Q) -> Result<(), ExchangeError> {
-        self.dispatch(&Dispatch::Query(query))
+    fn open(&mut self, query: Q) -> Result<Opened, ExchangeError> {
+        self.dispatch(&Dispatch::Query(query)).map(|()| Opened {})
     }
 
     fn delivery(&mut self) -> Result<Option<Delivery<R>>, ExchangeError> {

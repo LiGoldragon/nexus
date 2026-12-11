@@ -45,7 +45,7 @@ fn the_memory_file_is_named_after_the_nexus_in_its_state_directory() {
         state: State("/home/probe/.local/state/nexus/probe".into()),
     };
     assert_eq!(
-        place.memory_path::<Probe>(),
+        place.memory_path(Probe::name()),
         Path::new("/home/probe/.local/state/nexus/probe/probe.memory")
     );
 }

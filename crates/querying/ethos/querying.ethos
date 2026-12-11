@@ -1,6 +1,17 @@
 Library
-[ :nexus_exchange:[ ExchangeError ]                    ; imports
+[ :nexus_exchange:[ ExchangeError Opened ]             ; imports
+  :signal:[ Delivery FrameCapacity ]
+  :crate:[ Patience ]
+  :std:convert:[ Into ]
+  :std:os:unix:net:[ UnixStream ]
   :std:time:[ Duration ] ]
 []                                                     ; types
-[ Remaining.[ remaining.[ Result<Duration ExchangeError> ] ] ]  ; traits: the time a patience leaves for the next frame
+[ Remaining.[ remaining.[ Result<Duration ExchangeError> ] ]  ; traits: the time a patience leaves for the next frame
+  Querying.{ [ Sized ]                                 ; what the querying end of a connection does
+             [ Query Response ]
+             []
+             [ greeted:{ [ Into<UnixStream> Into<Patience> Into<FrameCapacity> ]  ; a connected stream, greeted once the Nexus settles the contract
+                         [ Result<Self ExchangeError> ] }
+               open!{ [ Query ] [ Result<Opened ExchangeError> ] }  ; the connection's one exchange, opened with its query
+               delivery![ Result<Option<Delivery<Response>> ExchangeError> ] ] } ]  ; the next frame, None when the Nexus closed between frames
 []                                                     ; associations

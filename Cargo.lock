@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "nexus"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "datom-codec",
  "ethos-zero",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-exchange"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "datom-codec",
  "libc",
@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-querying"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "nexus-exchange",
  "rkyv",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-serving"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "datom-codec",
  "futures-channel",
@@ -654,8 +654,8 @@ dependencies = [
 
 [[package]]
 name = "translator"
-version = "0.9.0"
-source = "git+https://github.com/LiGoldragon/translator?rev=6b01be2eb78e46729713402af86c01f79ad037b5#6b01be2eb78e46729713402af86c01f79ad037b5"
+version = "0.11.0"
+source = "git+https://github.com/LiGoldragon/translator?rev=834a40c484ebb35977ccfcac282afa8b8013a536#834a40c484ebb35977ccfcac282afa8b8013a536"
 dependencies = [
  "datom-codec",
  "libc",

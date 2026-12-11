@@ -1,6 +1,11 @@
 Library
 [ :shared_translator:[ Caller ]                        ; imports
-  :crate:lane:[ TransportError ] ]
+  :crate:lane:[ Frame TransportError ]
+  :signal:[ FrameBody FrameCapacity FrameError ]
+  :std:convert:[ Into ]
+  :std:path:[ PathBuf ]
+  :std:time:[ Duration ]
+  :core:primitive:[ usize ] ]
 [ ComponentName.String                                 ; types
   ComponentTitle.String
   PublicNexusSocket.String
@@ -20,10 +25,21 @@ Library
             AnsweredBeforeGreeting                     ;   that the querying side did not ask for
             ClosedBeforeGreeting
             GreetedAgain
-            ClosedBeforeEnd ] ]
+            ClosedBeforeEnd ]
+  Opened.{} ]                                          ; a connection's one exchange, opened with its query
 [ Named.[ name:[ ComponentName ]                       ; traits
           title:[ ComponentTitle ] ]
   SocketNaming.[ socket_names.[ SocketNames ] ]
   MemoryNaming.[ memory_file.[ MemoryFile ] ]
-  PeerCalling.[ peer_caller.[ Result<Caller TransportError> ] ] ]  ; a stream's peer, by SO_PEERCRED
+  PeerCalling.[ peer_caller.[ Result<Caller TransportError> ] ]  ; a stream's peer, by SO_PEERCRED
+  MemoryPlacing.[ memory_path.{ [ ComponentName ] [ PathBuf ] } ]  ; the Memory file of the Nexus named, in the place's state directory
+  EndingFrameReading.[ read_frame_or_end!{ [ Into<FrameCapacity> ]  ; one whole Signal frame, within the capacity;
+                                           [ Result<Option<FrameBody> FrameError> ] } ]  ;   None: the peer closed between frames
+  IdleFrameReading.[ read_frame_after_idle.{ [ Into<Duration> Into<FrameCapacity> ]  ; an unbounded wait for the first byte,
+                                             [ Result<Option<FrameBody> FrameError> ] } ]  ;   then the progress deadline for the rest
+  Textual.[ text.[ Result<String TransportError> ] ]  ; a text lane frame's UTF-8 text
+  LaneReading.[ read_lane_frame!{ [ Into<usize> ]     ; one lane frame within the admission limit, refused before its body if larger
+                                  [ Result<Frame TransportError> ] } ]
+  IdleLaneReading.[ read_lane_frame_after_idle:{ [ Self Into<Duration> Into<usize> ]  ; the stream, the progress timeout, the admission limit
+                                                 [ Result<Option<Frame> TransportError> ] } ] ]
 [ ComponentName.[ SocketNaming MemoryNaming ] ]        ; associations

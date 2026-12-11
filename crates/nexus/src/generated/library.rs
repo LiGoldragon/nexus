@@ -53,6 +53,13 @@ pub enum Unobserved {
     Unanswered,
 }
 #[rustfmt::skip]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "datom",
+    derive(datom_codec::Datomizable, datom_codec::Compositional)
+)]
+pub struct Applied {}
+#[rustfmt::skip]
 pub trait Subscribable {
     type State;
     type Change;
@@ -80,4 +87,70 @@ pub trait Relocating: Sized {
     fn declared(input_0: alloc::string::String, input_1: alloc::string::String) -> Self
     where
         Self: Sized;
+}
+#[rustfmt::skip]
+pub trait Relocated {
+    fn origin(&self) -> alloc::string::String;
+    fn destination(&self) -> alloc::string::String;
+    fn admits<
+        N: std::convert::AsRef<core::primitive::str>,
+        O: std::convert::AsRef<core::primitive::str>,
+    >(&self, input_0: N, input_1: O) -> bool;
+}
+#[rustfmt::skip]
+pub trait Configurable<A: std::clone::Clone> {
+    fn from_default(input: A) -> Self
+    where
+        Self: Sized;
+    fn desired_configuration(&self) -> A;
+    fn meta_configure_occurred(&self) -> bool;
+    fn ordinary_configure_if_unset(
+        &mut self,
+        input: A,
+    ) -> core::result::Result<
+        Applied,
+        crate::configuration::ConfigurationTransitionError,
+    >;
+    fn meta_configure(&mut self, input: A);
+    fn meta_reverse(&mut self);
+}
+#[rustfmt::skip]
+pub trait Identifying: Sized {
+    fn of<N: std::convert::AsRef<std::path::Path>>(input: N) -> Self
+    where
+        Self: Sized;
+    fn path(&self) -> alloc::string::String;
+    fn device(&self) -> core::primitive::u64;
+    fn inode(&self) -> core::primitive::u64;
+    fn is_named(&self) -> bool;
+    fn is_same_file<N: std::borrow::Borrow<Self>>(&self, input: N) -> bool
+    where
+        Self: Sized;
+}
+#[rustfmt::skip]
+pub trait Situated {
+    fn store(&self) -> crate::situation::StoreIdentity;
+    fn bound_socket_vector(&self) -> alloc::vec::Vec<alloc::string::String>;
+    fn process_id(&self) -> i64;
+    fn boot_identity(&self) -> alloc::string::String;
+    fn host_identity(&self) -> alloc::string::String;
+    fn bearing<N: std::borrow::Borrow<crate::situation::StoreIdentity>>(
+        &self,
+        input: N,
+    ) -> crate::situation::Bearing;
+}
+#[rustfmt::skip]
+pub trait Situating: Sized {
+    fn situated<N: std::convert::Into<crate::situation::StoreIdentity>>(
+        input_0: N,
+        input_1: alloc::vec::Vec<alloc::string::String>,
+    ) -> Self
+    where
+        Self: Sized;
+}
+#[rustfmt::skip]
+pub trait ReadsKernelIdentity {
+    fn read_kernel_identity<N: std::convert::AsRef<std::path::Path>>(
+        input: N,
+    ) -> alloc::string::String;
 }

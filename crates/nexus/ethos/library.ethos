@@ -1,5 +1,11 @@
 Library
-[]
+[ :crate:configuration:[ ConfigurationTransitionError ]   ; imports
+  :crate:situation:[ Bearing StoreIdentity ]
+  :std:borrow:[ Borrow ]
+  :std:clone:Clonable.Clone
+  :std:convert:[ AsRef Into ]
+  :std:path:[ Path ]
+  :core:primitive:[ str u64 ] ]
 [ Capacity.Integer
   Reached.Integer
   CapacityRefusal.[ Zero Negative ]
@@ -7,7 +13,8 @@ Library
   Unobserved.[
     Unsubmitted
     Rejected.Rejection
-    Unanswered ] ]
+    Unanswered ]
+  Applied.{} ]                       ; an ordinary Configure that took effect
 [ Subscribable.{ []
                  [ State Change ]
                  []
@@ -22,5 +29,36 @@ Library
   Relocating.{ [ Sized ]             ; a move is declared by naming both ends of it
                []
                []
-               [ declared:{ [ String String ] [ Self ] } ] } ]  ; origin, then destination
+               [ declared:{ [ String String ] [ Self ] } ] }  ; origin, then destination
+  Relocated.[ origin.[ String ]      ; a declared move names its two addresses,
+              destination.[ String ] ;   and says whether an open is the move it declared:
+              admits.{ [ AsRef<str> AsRef<str> ] [ Boolean ] } ]  ;   the recorded store path, then the opened one
+  Configurable<Clonable>.[           ; the standard configuration transitions: ordinary Configure
+    from_default:{ [ Clonable ] [ Self ] }  ;   stays open until a meta Configure, and only meta
+    desired_configuration.[ Clonable ]      ;   closes or reopens it
+    meta_configure_occurred.[ Boolean ]
+    ordinary_configure_if_unset!{ [ Clonable ] [ Result<Applied ConfigurationTransitionError> ] }
+    meta_configure!{ [ Clonable ] [] }
+    meta_reverse![] ]
+  Identifying.{ [ Sized ]            ; a path is asked what file is at it, and the answer
+                []                   ;   says whether two paths lead to one file
+                []
+                [ of:{ [ AsRef<Path> ] [ Self ] }
+                  path.[ String ]
+                  device.[ u64 ]
+                  inode.[ u64 ]
+                  is_named.[ Boolean ]             ; whether the filesystem named a file at this address
+                  is_same_file.{ [ Borrow<Self> ] [ Boolean ] } ] }  ; whether two addresses lead to one file
+  Situated.[ store.[ StoreIdentity ] ; where a recorded situation's Nexus was,
+             bound_socket_vector.[ ⟦String⟧ ]  ;   and what to make of where its store is now
+             process_id.[ Integer ]
+             boot_identity.[ String ]
+             host_identity.[ String ]
+             bearing.{ [ Borrow<StoreIdentity> ] [ Bearing ] } ]
+  Situating.{ [ Sized ]              ; the record a Nexus writes once its sockets are bound
+              []
+              []
+              [ situated:{ [ Into<StoreIdentity> ⟦String⟧ ] [ Self ] } ] }
+  ReadsKernelIdentity.[              ; a system identity, read where Linux publishes it (not exported)
+    read_kernel_identity:{ [ AsRef<Path> ] [ String ] } ] ]
 []

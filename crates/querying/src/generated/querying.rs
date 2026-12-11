@@ -13,3 +13,29 @@ pub trait Remaining {
         &self,
     ) -> core::result::Result<std::time::Duration, nexus_exchange::ExchangeError>;
 }
+#[rustfmt::skip]
+pub trait Querying: Sized {
+    type Query;
+    type Response;
+    fn greeted<
+        N: std::convert::Into<std::os::unix::net::UnixStream>,
+        O: std::convert::Into<crate::Patience>,
+        P: std::convert::Into<signal::FrameCapacity>,
+    >(
+        input_0: N,
+        input_1: O,
+        input_2: P,
+    ) -> core::result::Result<Self, nexus_exchange::ExchangeError>
+    where
+        Self: Sized;
+    fn open(
+        &mut self,
+        input: Self::Query,
+    ) -> core::result::Result<nexus_exchange::Opened, nexus_exchange::ExchangeError>;
+    fn delivery(
+        &mut self,
+    ) -> core::result::Result<
+        core::option::Option<signal::Delivery<Self::Response>>,
+        nexus_exchange::ExchangeError,
+    >;
+}

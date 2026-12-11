@@ -137,6 +137,13 @@ pub enum Unasked {
     ClosedBeforeEnd,
 }
 #[rustfmt::skip]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "datom",
+    derive(datom_codec::Datomizable, datom_codec::Compositional)
+)]
+pub struct Opened {}
+#[rustfmt::skip]
 pub trait Named {
     fn name() -> ComponentName;
     fn title() -> ComponentTitle;
@@ -154,6 +161,63 @@ pub trait PeerCalling {
     fn peer_caller(
         &self,
     ) -> core::result::Result<shared_translator::Caller, crate::lane::TransportError>;
+}
+#[rustfmt::skip]
+pub trait MemoryPlacing {
+    fn memory_path(&self, input: ComponentName) -> std::path::PathBuf;
+}
+#[rustfmt::skip]
+pub trait EndingFrameReading {
+    fn read_frame_or_end<N: std::convert::Into<signal::FrameCapacity>>(
+        &mut self,
+        input: N,
+    ) -> core::result::Result<
+        core::option::Option<signal::FrameBody>,
+        signal::FrameError,
+    >;
+}
+#[rustfmt::skip]
+pub trait IdleFrameReading {
+    fn read_frame_after_idle<
+        N: std::convert::Into<std::time::Duration>,
+        O: std::convert::Into<signal::FrameCapacity>,
+    >(
+        &self,
+        input_0: N,
+        input_1: O,
+    ) -> core::result::Result<
+        core::option::Option<signal::FrameBody>,
+        signal::FrameError,
+    >;
+}
+#[rustfmt::skip]
+pub trait Textual {
+    fn text(
+        &self,
+    ) -> core::result::Result<alloc::string::String, crate::lane::TransportError>;
+}
+#[rustfmt::skip]
+pub trait LaneReading {
+    fn read_lane_frame<N: std::convert::Into<core::primitive::usize>>(
+        &mut self,
+        input: N,
+    ) -> core::result::Result<crate::lane::Frame, crate::lane::TransportError>;
+}
+#[rustfmt::skip]
+pub trait IdleLaneReading {
+    fn read_lane_frame_after_idle<
+        N: std::convert::Into<std::time::Duration>,
+        O: std::convert::Into<core::primitive::usize>,
+    >(
+        input_0: Self,
+        input_1: N,
+        input_2: O,
+    ) -> core::result::Result<
+        core::option::Option<crate::lane::Frame>,
+        crate::lane::TransportError,
+    >
+    where
+        Self: Sized;
 }
 #[rustfmt::skip]
 const _: () = {

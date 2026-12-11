@@ -108,7 +108,7 @@ impl EmissionAnswerReading for UnixStream {
         Outcome: rkyv::Archive,
         Signal<Outcome>: Restorable<Outcome>,
     {
-        let Ok(Some(body)) = self.read_lane_frame_after_idle(timeout, capacity) else {
+        let Ok(Some(body)) = UnixStream::read_lane_frame_after_idle(self, timeout, capacity) else {
             return Err(Unobserved::Unanswered);
         };
         match (body.lane, body.kind) {
