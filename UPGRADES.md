@@ -2,9 +2,11 @@
 
 ## nexus 0.16.0, nexus-exchange and nexus-querying 0.10.0, nexus-serving 0.11.0 — each namespace exports its DIGEST
 
-Every crate takes signal 15.0.0 (8f608d2), datom-codec 0.41.0 (f95ddde) and
-translator 0.12.0 (79043b0), and its generated file is regenerated with
-ethos-zero 41.0.0 (ab7a180). Each crate root exports
+Every crate takes signal 15.0.0 (8f608d2). nexus, nexus-exchange and
+nexus-serving take datom-codec 0.41.0 (f95ddde) under `datom`, and
+nexus-exchange and nexus-serving take translator 0.12.0 (79043b0) as
+`shared-translator`; nexus-querying takes neither. Each generated file is
+regenerated with ethos-zero 41.0.0 (ab7a180). Each crate root exports
 `pub const DIGEST: signal::ContractDigest`, so a contract that imports from
 it composes its digest:
 
@@ -28,7 +30,8 @@ no edge for them: `:crate:configuration`, `:crate:situation`,
 
 Breaking, in Rust: Signal's major moves, and under `datom` the codec
 traits are 0.41.0's. To upgrade, repin these crates together with signal
-15.0.0, datom-codec f95ddde, protos e1d7e966 and translator 0.12.0. A
+15.0.0, datom-codec f95ddde, protos e1d7e966 and translator 0.12.0 at
+79043b0, the revision nexus-exchange and nexus-serving name. A
 hand-written `Contracted` impl writes
 `const CONTRACT_DIGEST: ContractDigest = Handshake::of_source(ETHOS).contract_digest;`,
 which greets as before.
