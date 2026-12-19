@@ -19,9 +19,10 @@ Compile the Nexus's initial Matrix to a Signal file before startup. The
 daemon reads the bootstrap with `Bootstrapped::<Bootstrap>::read` and
 closes fd 0 after decoding: the startup duty keeps its own duplicate for
 the reply. Then `read_matrix::<Component, Matrix>` restores its typed Matrix from
-`<name>-matrix.signal` in the bootstrap place's state directory. If the
-archive cannot be restored, the child reports the refusal and ends without
-binding or replying. Otherwise `MatrixStartup::bind_listeners` binds both
+`<name>-matrix.signal` in the bootstrap place's state directory. If a
+present archive cannot be restored, the child reports the refusal and ends
+without binding or replying. Startup policy for an absent archive is still
+open; the current reader returns `NotFound`. After a successful restore, `MatrixStartup::bind_listeners` binds both
 sockets without waiting for Configure, then writes one `NexusListening`
 Signal frame on the same connection. A failed bind sends no readiness
 reply; the child reports that it dropped the readiness duty untold. If the
@@ -30,18 +31,17 @@ bootstrap input was a file or a pipe, the socket write itself reports
 Matrix does not postpone binding; an input that needs it is answered by
 the Nexus's own output.
 
-The first shared type is `ConfigurationState<C>`. A fresh Sema seeds it from
-the executable's built-in default. Ordinary Configure may update it while no
-meta Configure has occurred. A successful meta Configure closes ordinary
-Configure, and only a meta reversal opens it again.
+`ConfigurationState<C>` tracks configuration authority, not startup.
+Ordinary Configure may update it while no meta Configure has occurred. A
+successful meta Configure closes ordinary Configure, and only a meta
+reversal opens it again.
 
-The stored configuration is desired state. A running Nexus keeps the startup
-snapshot active and applies newly persisted socket settings on its next
-zero-argument start. Its stable Sema discovery path is executable-owned rather
-than mutable configuration, so configuration cannot redirect a Nexus away from
-its domain state.
+The Nexus and translator use `MetaQuery` and `MetaResponse` on the meta
+socket. These wrap the Nexus's own Signal with the readiness-only
+Listening and Acknowledged exchange. The meta CLI reads the Nexus's own
+input as text, not the readiness wrapper.
 
-`Situation` is the observed half of that metadata: the store file a Nexus
+`Situation` records what was observed: the store file a Nexus
 actually opened and the sockets it actually bound, written at bind and never
 read back as configuration. A store opened anywhere other than where its own
 record says it lives is a copy, and its recorded sockets belong to another

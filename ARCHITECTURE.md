@@ -151,8 +151,11 @@ consumer is a crate of its own:
   Meanwhile the connection is read only to learn that the peer closed it,
   which abandons the exchange; a frame after the query ends it faulted. A
   meta Subscribe of the configuration is such a stream: it stays open,
-  carrying each change the Nexus makes. The
-  emission lane, holding the admission's frame deadline, sends one external
+  carrying each change the Nexus makes. The meta socket has one greeting
+  and one wire contract: `MetaQuery` and `MetaResponse` carry the component
+  input and output or the translator-only Listening and Acknowledged. The
+  translator wraps the meta CLI's typed input; the wrapper itself is not
+  read as text. The emission lane, holding the admission's frame deadline, sends one external
   effect to the translator as a Signal value and reads its outcome back, or
   how it went `Unobserved`: the frame deadline bounds only writing the request
   and reading a frame once begun, the Nexus waits for the answer's first byte
@@ -167,9 +170,10 @@ consumer is a crate of its own:
   compiled before startup, outside the daemon. `Bootstrapped::read_matrix`
   uses the component name and the bootstrap place to restore it once
   through `MatrixKeeper`: check the digest, restore the value, and require
-  nothing after it. If the archive is refused, the child reports why and
-  ends, leaving the file as it was, without binding or replying. The same obligation reports if it is
-  dropped without attempting the reply.
+  nothing after it. If a present archive is refused, the child reports why
+  and ends, leaving the file as it was, without binding or replying. Startup
+  policy for an absent archive is open; currently the reader returns
+  `NotFound`. The reply duty reports if dropped without an attempt.
   A setting absent in a restored Matrix does not postpone binding; an
   input that needs it is answered by the Nexus's own output.
   `MatrixStartup::bind_listeners` returns the listeners, the restored
@@ -188,5 +192,6 @@ A Nexus implements `MetaAnswering`, `PublicServing`, `PeerAdmitting` and
 `Named` with its own bodies. Whatever Ethos can declare
 is declared in `crates/exchange/ethos/exchange.ethos` and
 `crates/serving/ethos/serving.ethos`; what is hand-written is what Ethos
-cannot name: sockets, locks and channels, futures, generic
-methods over another contract's query, and a live `signal::Stream`.
+cannot name: sockets, locks and channels, futures, generic methods over
+another contract's query, generic wire types such as `MetaQuery` and
+`MetaResponse`, and a live `signal::Stream`.

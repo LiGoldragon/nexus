@@ -23,9 +23,9 @@ impl MatrixPlacing for Place {
 
 /// A Nexus's Matrix file, read and written whole through a signal file.
 ///
-/// A read refuses a file whose digest is not the Matrix type's own and hands
-/// the [`SignalFileRefusal`] back; the Nexus reports it and decides, and
-/// reads the file as no other type. A write goes whole to the `.next` sibling
+/// A read hands back a [`SignalFileRefusal`] if the file does not restore as
+/// the requested Matrix; it never retries as another type. Startup reports
+/// the refusal and does not bind. A write goes whole to the `.next` sibling
 /// and is renamed into place, so a reader sees the old file or the new.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MatrixKeeper {

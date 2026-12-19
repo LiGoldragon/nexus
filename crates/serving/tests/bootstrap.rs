@@ -357,6 +357,23 @@ fn a_foreign_matrix_prevents_binding_and_the_reply() {
 }
 
 #[test]
+fn a_matrix_with_bytes_after_its_value_prevents_binding_and_the_reply() {
+    let directory = tempfile::tempdir().unwrap();
+    let bootstrap = bootstrap(directory.path());
+    compile_matrix(&bootstrap);
+    let keeper = keeper(&bootstrap);
+    let mut bytes = std::fs::read(keeper.path()).unwrap();
+    bytes.push(0);
+    std::fs::write(keeper.path(), &bytes).unwrap();
+
+    assert!(matches!(
+        matrix_refusal_before_binding(&bootstrap),
+        SignalFileRefusal::TrailingBytes
+    ));
+    assert_eq!(std::fs::read(keeper.path()).unwrap(), bytes);
+}
+
+#[test]
 fn an_undecodable_matrix_with_the_right_digest_prevents_binding_and_the_reply() {
     let directory = tempfile::tempdir().unwrap();
     let bootstrap = bootstrap(directory.path());

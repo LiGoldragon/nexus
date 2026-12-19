@@ -21,6 +21,7 @@ use signal::{
 };
 
 const LIMIT: usize = signal::MAXIMUM_SIGNAL_BYTES;
+const TEST_BACKSTOP: Duration = Duration::from_secs(5);
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq)]
 enum Emission {
@@ -116,7 +117,7 @@ impl Probe {
         ));
         let mut control = Readiness::greeted(
             client,
-            Patience::Until(std::time::Instant::now() + Duration::from_secs(2)),
+            Patience::Until(std::time::Instant::now() + TEST_BACKSTOP),
             FrameCapacity::default(),
         )
         .expect("greeting");
@@ -127,9 +128,7 @@ impl Probe {
                 Acknowledged {}
             ))),
         ));
-        self.started
-            .recv_timeout(Duration::from_secs(2))
-            .expect("startup");
+        self.started.recv_timeout(TEST_BACKSTOP).expect("startup");
         (control, serving)
     }
 
@@ -148,17 +147,46 @@ fn fixture(name: &str) -> PathBuf {
     directory
 }
 
-/// A translator that reads one emission and answers it with `answer`, or
-/// closes without an answer.
-fn translator(socket: &std::path::Path, answer: Option<Frame>) -> std::thread::JoinHandle<()> {
+/// Runs a fixture translator within test bounds, including when the Nexus
+/// never opens its emission connection.
+fn translating(
+    socket: &std::path::Path,
+    answer: impl FnOnce(UnixStream) + Send + 'static,
+) -> std::thread::JoinHandle<()> {
     let listener = UnixListener::bind(socket).expect("translator socket");
+    listener.set_nonblocking(true).expect("nonblocking");
     std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("Nexus connection");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("fixture runtime");
+        let mut stream = runtime.block_on(async move {
+            let listener = tokio::net::UnixListener::from_std(listener).expect("async listener");
+            let (stream, _) = tokio::time::timeout(TEST_BACKSTOP, listener.accept())
+                .await
+                .expect("Nexus connects before the test backstop")
+                .expect("Nexus connection");
+            stream.into_std().expect("fixture stream")
+        });
+        stream.set_nonblocking(false).expect("blocking");
+        stream
+            .set_read_timeout(Some(TEST_BACKSTOP))
+            .expect("read timeout");
+        stream
+            .set_write_timeout(Some(TEST_BACKSTOP))
+            .expect("write timeout");
         let request = stream.read_lane_frame(LIMIT).expect("emission request");
         assert_eq!(
             (request.lane, request.kind),
             (Lane::EmissionSignal, Kind::Request)
         );
+        answer(stream);
+    })
+}
+
+/// A translator that answers one emission or closes without an answer.
+fn translator(socket: &std::path::Path, answer: Option<Frame>) -> std::thread::JoinHandle<()> {
+    translating(socket, move |mut stream| {
         if let Some(answer) = answer {
             stream
                 .write_lane_frame(&answer, LIMIT)
@@ -242,7 +270,12 @@ fn only_the_readiness_connection_gates_emissions_and_each_listening_starts_again
     answering.join().expect("translator");
 
     drop(control);
-    probe.runtime.block_on(serving).expect("readiness EOF");
+    probe.runtime.block_on(async {
+        tokio::time::timeout(TEST_BACKSTOP, serving)
+            .await
+            .expect("readiness ends before the test backstop")
+            .expect("readiness EOF");
+    });
     assert_eq!(probe.emit(), Err(Unobserved::Unsubmitted));
 
     let _reconnected = probe.listening();
@@ -298,10 +331,7 @@ fn a_lost_or_unreadable_answer_leaves_the_emission_unanswered() {
 fn an_answer_that_begins_after_the_frame_deadline_is_still_read() {
     let directory = fixture("slow");
     let socket = directory.join("probe-translator.sock");
-    let listener = UnixListener::bind(&socket).expect("translator socket");
-    let answering = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("Nexus connection");
-        stream.read_lane_frame(LIMIT).expect("emission request");
+    let answering = translating(&socket, |mut stream| {
         std::thread::sleep(Duration::from_millis(900));
         let answer = Outcome::Went(3).signalize().expect("outcome");
         stream
@@ -326,10 +356,7 @@ fn an_answer_that_outgrows_signals_largest_frame_leaves_the_emission_unanswered(
     use std::io::{Read, Write};
     let directory = fixture("outgrown");
     let socket = directory.join("probe-translator.sock");
-    let listener = UnixListener::bind(&socket).expect("translator socket");
-    let answering = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("Nexus connection");
-        stream.read_lane_frame(LIMIT).expect("emission request");
+    let answering = translating(&socket, |mut stream| {
         let outgrown = u32::try_from(signal::MAXIMUM_SIGNAL_BYTES + 1024).expect("length");
         stream
             .write_all(&outgrown.to_be_bytes())

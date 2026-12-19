@@ -1,5 +1,13 @@
 # Upgrades
 
+## serving 0.13.15, exchange 0.13.3 — clarify startup and check the Matrix boundary
+
+Clarify daemon startup's typed listener handoff and the meta socket's
+readiness wire. Policy for an absent Matrix is still open; existing
+behavior is unchanged. The suite now checks that bytes after an otherwise
+valid Matrix prevent both binding and readiness. The emission fixtures
+are bounded. No runtime or wire changes.
+
 ## serving 0.13.14 — bootstrap replies are receive-only outside serving
 
 Read a reply with `FrameBody::restore_bootstrap_reply` from

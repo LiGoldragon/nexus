@@ -25,13 +25,16 @@
 //! own; the call's time is inside its emission. A Nexus starts from the one
 //! [`Bootstrap`] frame its pair launcher writes: its place and its admission.
 //! The Nexus reads it with [`Bootstrapped::read`] and restores its typed
-//! Matrix with [`Bootstrapped::read_matrix`]. Only the resulting
-//! [`MatrixStartup`] can bind the listeners. Once both binds succeed,
+//! Matrix with [`Bootstrapped::read_matrix`]. Daemon startup obtains
+//! [`Listeners`] only through [`MatrixStartup`]. The low-level
+//! [`OwnedListener`] used by the translator cannot return that value.
+//! Once both binds succeed,
 //! [`MatrixStartup::bind_listeners`] writes one `BootstrapReply` on the
 //! same connection, or reports why the reply could not be sent.
-//! A Matrix that does not restore prevents startup; a missing setting in
-//! a restored Matrix is answered by the Nexus's own output to the input
-//! that needs it.
+//! A present archive that does not restore prevents startup. Startup
+//! policy for an absent archive is open; the reader currently returns
+//! `NotFound`. A missing setting in a restored Matrix is answered by the
+//! Nexus's own output to the input that needs it.
 //!
 //! What a Nexus writes is its own bodies: [`MetaAnswering`] answers a meta
 //! query once or with a stream, [`PublicServing`] admits a public query and
