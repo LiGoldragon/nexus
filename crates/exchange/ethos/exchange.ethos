@@ -17,10 +17,9 @@ Library
   MemoryFile.String                                    ; the Nexus's Memory, in its place's state directory
   Lane.[ PublicText MetaText EmissionSignal ]
   Kind.[ Request Answered Failed Ended ]                ; a text answer ends Ended or Failed
-  FrameDeadlineMilliseconds.Integer
-  FrameCapacityBytes.Integer
-  RetryDelayMilliseconds.Integer
-  Admission.{ FrameDeadlineMilliseconds FrameCapacityBytes RetryDelayMilliseconds }
+  FrameDeadline.Integer                                ; milliseconds a frame once begun may take
+  RetryDelay.Integer                                   ; milliseconds an accept waits after it failed
+  Admission.{ FrameDeadline RetryDelay }               ; the two times the bootstrap hands both processes
   Unasked.[ EndedBeforeGreeting                        ; what the Nexus sent, or did,
             AnsweredBeforeGreeting                     ;   that the querying side did not ask for
             ClosedBeforeGreeting

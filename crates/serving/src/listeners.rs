@@ -6,21 +6,19 @@ use std::sync::{Condvar, Mutex};
 
 use nexus_exchange::lane::PeerCalling;
 use nexus_exchange::{Named, RetryingAccept, SocketPaths, ValidAdmission};
+use shared_translator::Caller;
 use shared_translator::placement::Place;
-use shared_translator::{Caller, PeerIdentity};
 
 use crate::listener::{OwnedListener, SocketBinding};
-use crate::paired::{PairedPeer, PeerMatching};
+use crate::reach::RuntimeDirectory;
 
-/// The listeners of the Nexus `Component` in one place, and the translator
-/// it is paired with.
+/// The listeners of the Nexus `Component` in one place.
 pub struct Listeners<Component> {
     paths: SocketPaths<Component>,
     meta: OwnedListener,
     public: Mutex<Option<OwnedListener>>,
     public_ready: Condvar,
     admission: ValidAdmission,
-    translator: PairedPeer,
 }
 
 /// A public connection accepted, with the authority its peer was admitted
@@ -36,24 +34,17 @@ pub struct AcceptedPublic<Authority> {
 pub trait PeerAdmitting {
     type Authority;
 
-    /// The authority of the paired translator.
-    fn translator() -> Self::Authority;
-
-    /// The authority of any other caller: a peer the Nexus has bound, or one
-    /// it has not.
+    /// The authority of the caller, the connection's own kernel credentials:
+    /// a peer the Nexus keeps from meta, matched by them, or its own user.
     fn peer(&self, caller: &Caller) -> Self::Authority;
 }
 
 pub trait Listening: Sized {
     type Component;
 
-    /// Binds the meta socket alone, then pins the translator the Nexus is
-    /// paired with.
-    fn bind(
-        place: &Place,
-        admission: ValidAdmission,
-        translator: PeerIdentity,
-    ) -> std::io::Result<Self>;
+    /// Makes the place's runtime directory its user's alone, then binds the
+    /// meta socket.
+    fn bind(place: &Place, admission: ValidAdmission) -> std::io::Result<Self>;
 
     /// Binds the public socket, not yet accepting.
     fn stage_public(&self) -> std::io::Result<OwnedListener>;
@@ -66,9 +57,8 @@ pub trait Listening: Sized {
     fn accept_meta(&self) -> std::io::Result<UnixStream>;
 
     /// Waits for the public socket, then accepts the next connection, under
-    /// the paired translator's authority or the one the Nexus gives its
-    /// caller; a connection whose caller the kernel cannot name is reported
-    /// and closed.
+    /// the authority the Nexus gives its caller; a connection whose caller the
+    /// kernel cannot name is reported and closed.
     fn accept_public<Admitting: PeerAdmitting>(
         &self,
         admitting: &Admitting,
@@ -77,18 +67,13 @@ pub trait Listening: Sized {
     fn paths(&self) -> &SocketPaths<Self::Component>;
 
     fn admission(&self) -> ValidAdmission;
-
-    fn translator(&self) -> &PairedPeer;
 }
 
 impl<Component: Named> Listening for Listeners<Component> {
     type Component = Component;
 
-    fn bind(
-        place: &Place,
-        admission: ValidAdmission,
-        translator: PeerIdentity,
-    ) -> std::io::Result<Self> {
+    fn bind(place: &Place, admission: ValidAdmission) -> std::io::Result<Self> {
+        place.prepared()?;
         let paths = SocketPaths::<Component>::from(place);
         let meta = OwnedListener::bind(paths.meta.clone())?;
         Ok(Self {
@@ -97,7 +82,6 @@ impl<Component: Named> Listening for Listeners<Component> {
             public: Mutex::new(None),
             public_ready: Condvar::new(),
             admission,
-            translator: PairedPeer::capture(translator)?,
         })
     }
 
@@ -153,12 +137,10 @@ impl<Component: Named> Listening for Listeners<Component> {
                     continue;
                 }
             };
-            let authority = if self.translator.matches(&actual) {
-                Admitting::translator()
-            } else {
-                admitting.peer(&actual)
-            };
-            return Ok(AcceptedPublic { stream, authority });
+            return Ok(AcceptedPublic {
+                stream,
+                authority: admitting.peer(&actual),
+            });
         }
     }
 
@@ -168,9 +150,5 @@ impl<Component: Named> Listening for Listeners<Component> {
 
     fn admission(&self) -> ValidAdmission {
         self.admission
-    }
-
-    fn translator(&self) -> &PairedPeer {
-        &self.translator
     }
 }

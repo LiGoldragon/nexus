@@ -3,18 +3,19 @@
 use std::future::Future;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
+use std::time::Duration;
 
 use nexus_exchange::lane::PeerCalling;
-use nexus_exchange::{ExchangeError, Named, ValueRestoring};
+use nexus_exchange::{ExchangeError, Named, ValidAdmission, ValueRestoring};
 use shared_translator::Caller;
 use signal::{
-    Conclusion, Delivery, Dispatch, ExchangeFault, FrameBody, FrameError, Greeting,
+    Conclusion, Delivery, Dispatch, ExchangeFault, FrameBody, FrameCapacity, FrameError, Greeting,
     HandshakeReceipt, Restorable, Signal, Signalizable,
 };
 
 use crate::asynchronous::{AsyncFrameReading, AsyncValueWriting};
 use crate::closing::{Closable, SubscriptionClosing};
-use crate::generated::{Closing, Continuation, TransportBounded};
+use crate::generated::{Closing, Continuation};
 
 /// How a public exchange is answered: once, or with every frame of a stream
 /// until it finishes. Either way the exchange ends with `Delivery::End`.
@@ -35,8 +36,8 @@ pub trait PublicServing: Clone + Send + Sync + 'static {
     type State: Send + 'static;
     type Change: Send + 'static;
     /// The configuration the Nexus is serving under, read anew for each
-    /// frame.
-    type Configuration: TransportBounded + Send + Sync + 'static;
+    /// exchange.
+    type Configuration: Send + Sync + 'static;
     /// What a connection was admitted as when it was accepted.
     type Authority: Send + Sync + 'static;
     /// Who an exchange is answered for.
@@ -85,7 +86,8 @@ pub trait PublicServing: Clone + Send + Sync + 'static {
 /// subscription goes on answering from its stream's task, woken by the next
 /// frame or by its end. Meanwhile the connection is read only to learn that
 /// the peer closed it, which abandons the exchange. Every frame is written
-/// whole, one at a time, within the configured transport timeout, and the
+/// whole, one at a time, and a frame once begun is read within the
+/// admission's frame deadline; every frame is bounded by Signal's largest. The
 /// connection ends with its exchange.
 pub struct PublicConnection<Nexus: PublicServing> {
     writing: tokio::sync::Mutex<tokio::net::unix::OwnedWriteHalf>,
@@ -96,6 +98,8 @@ pub struct PublicConnection<Nexus: PublicServing> {
     ended: tokio::sync::watch::Sender<bool>,
     authority: Nexus::Authority,
     caller: Caller,
+    /// How long a frame once begun may take, from the bootstrap admission.
+    deadline: Duration,
 }
 
 pub trait ConnectionServing {
@@ -103,13 +107,13 @@ pub trait ConnectionServing {
 
     /// Serves an accepted connection until its exchange ends, the peer closes
     /// it or breaks the protocol. The greeting must arrive within the
-    /// transport timeout; after it the connection may be quiet before its
-    /// query for as long as the peer likes.
+    /// admission's frame deadline; after it the connection may be quiet
+    /// before its query for as long as the peer likes.
     fn serve(
         stream: UnixStream,
         authority: <Self::Nexus as PublicServing>::Authority,
         nexus: Self::Nexus,
-        configuration: Arc<<Self::Nexus as PublicServing>::Configuration>,
+        admission: ValidAdmission,
     ) -> impl Future<Output = ()> + Send + 'static;
 }
 
@@ -126,7 +130,7 @@ where
         stream: UnixStream,
         authority: Nexus::Authority,
         nexus: Nexus,
-        configuration: Arc<Nexus::Configuration>,
+        admission: ValidAdmission,
     ) {
         let title = Nexus::Component::title().0;
         let caller = match stream.peer_caller() {
@@ -153,8 +157,9 @@ where
             ended: tokio::sync::watch::Sender::new(false),
             authority,
             caller,
+            deadline: admission.deadline,
         });
-        if let Continuation::Going = connection.greeted(&mut reading, &configuration).await {
+        if let Continuation::Going = connection.greeted(&mut reading).await {
             connection.exchange(&mut reading, &nexus).await;
         }
         connection.end().await;
@@ -168,37 +173,24 @@ where
     Signal<Dispatch<Nexus::Query>>: Restorable<Dispatch<Nexus::Query>>,
     Delivery<Nexus::Response>: Signalizable,
 {
-    /// Reads the greeting, the connection's first frame, within the transport
-    /// timeout, and settles the contract or refuses it.
-    async fn greeted(
-        &self,
-        reading: &mut tokio::net::unix::OwnedReadHalf,
-        configuration: &Nexus::Configuration,
-    ) -> Continuation {
+    /// Reads the greeting, the connection's first frame, within the frame
+    /// deadline, and settles the contract or refuses it.
+    async fn greeted(&self, reading: &mut tokio::net::unix::OwnedReadHalf) -> Continuation {
         let read = reading
-            .read_frame_within_async(
-                configuration.transport_timeout(),
-                configuration.frame_capacity(),
-            )
+            .read_frame_within_async(self.deadline, FrameCapacity::default())
             .await;
         match Self::dispatched(read) {
             Ok(Some(Dispatch::Greet(greeting))) => {
                 let receipt = <Nexus::Query as Greeting>::receipt(&greeting);
                 let settled = matches!(receipt, HandshakeReceipt::Greeted(_));
-                match self
-                    .deliver(Delivery::Greeted(receipt), configuration)
-                    .await
-                {
+                match self.deliver(Delivery::Greeted(receipt)).await {
                     Ok(()) if settled => Continuation::Going,
                     _ => Continuation::Ended,
                 }
             }
-            Ok(Some(Dispatch::Query(_))) => {
-                self.faulted(ExchangeFault::GreetingExpected, configuration)
-                    .await
-            }
+            Ok(Some(Dispatch::Query(_))) => self.faulted(ExchangeFault::GreetingExpected).await,
             Ok(None) => Continuation::Ended,
-            Err(fault) => self.faulted(fault, configuration).await,
+            Err(fault) => self.faulted(fault).await,
         }
     }
 
@@ -213,21 +205,17 @@ where
             return;
         };
         let read = reading
-            .read_frame_after_idle_async(
-                configuration.transport_timeout(),
-                configuration.frame_capacity(),
-            )
+            .read_frame_after_idle_async(self.deadline, FrameCapacity::default())
             .await;
         let query = match Self::dispatched(read) {
             Ok(Some(Dispatch::Query(query))) => query,
             Ok(Some(Dispatch::Greet(_))) => {
-                self.faulted(ExchangeFault::GreetingRepeated, &configuration)
-                    .await;
+                self.faulted(ExchangeFault::GreetingRepeated).await;
                 return;
             }
             Ok(None) => return,
             Err(fault) => {
-                self.faulted(fault, &configuration).await;
+                self.faulted(fault).await;
                 return;
             }
         };
@@ -244,7 +232,7 @@ where
             input,
             Arc::clone(&configuration),
         ));
-        self.watched(reading, ended, &configuration).await;
+        self.watched(reading, ended).await;
     }
 
     /// Reads the connection after its query, until the exchange ends, only to
@@ -254,15 +242,12 @@ where
         &self,
         reading: &mut tokio::net::unix::OwnedReadHalf,
         mut ended: tokio::sync::watch::Receiver<bool>,
-        configuration: &Nexus::Configuration,
     ) {
         let read = tokio::select! {
             biased;
             _ = ended.wait_for(|ended| *ended) => return,
-            read = reading.read_frame_after_idle_async(
-                configuration.transport_timeout(),
-                configuration.frame_capacity(),
-            ) => read,
+            read = reading
+                .read_frame_after_idle_async(self.deadline, FrameCapacity::default()) => read,
         };
         let fault = match Self::dispatched(read) {
             Ok(None) => return,
@@ -270,7 +255,7 @@ where
             Ok(Some(Dispatch::Query(_))) => ExchangeFault::QueryRepeated,
             Err(fault) => fault,
         };
-        self.faulted(fault, configuration).await;
+        self.faulted(fault).await;
     }
 
     /// The dispatch a frame read carries: `None` when the peer closed the
@@ -305,7 +290,7 @@ where
             tokio::task::spawn_blocking(move || answering.answer(attempting, input, attempted))
                 .await;
         match answer {
-            Ok(Reply::Once(output)) => self.answer(output, &configuration).await,
+            Ok(Reply::Once(output)) => self.answer(output).await,
             Ok(Reply::Subscribed(stream)) => self.subscribed(&nexus, grant, stream).await,
             Err(error) => eprintln!(
                 "{} public attempt failed: {error}",
@@ -317,15 +302,13 @@ where
 
     /// Answers a one-answer exchange with its one answer, then ends it
     /// Completed, as every exchange ends.
-    async fn answer(&self, output: Nexus::Output, configuration: &Nexus::Configuration) {
+    async fn answer(&self, output: Nexus::Output) {
         if self
-            .deliver(Delivery::Answer(Nexus::answered(output)), configuration)
+            .deliver(Delivery::Answer(Nexus::answered(output)))
             .await
             .is_ok()
         {
-            let _ = self
-                .deliver(Delivery::End(Conclusion::Completed), configuration)
-                .await;
+            let _ = self.deliver(Delivery::End(Conclusion::Completed)).await;
         }
     }
 
@@ -356,48 +339,34 @@ where
             let Some(frame) = frame else {
                 break Closing::Finished;
             };
-            let Some(configuration) = nexus.configuration() else {
+            if nexus.configuration().is_none() {
                 break Closing::Withdrawn;
-            };
+            }
             let answer = Delivery::Answer(Nexus::answered(Nexus::subscribed(frame)));
-            if self.deliver(answer, &configuration).await.is_err() {
+            if self.deliver(answer).await.is_err() {
                 break Closing::Withdrawn;
             }
         };
         drop(stream);
         self.closing.close(concluded.clone());
-        if let (Closing::Finished, Some(configuration)) = (concluded, nexus.configuration()) {
-            let _ = self
-                .deliver(Delivery::End(Conclusion::Completed), &configuration)
-                .await;
+        if matches!(concluded, Closing::Finished) && nexus.configuration().is_some() {
+            let _ = self.deliver(Delivery::End(Conclusion::Completed)).await;
         }
     }
 
     /// Ends the exchange with a fault it names.
-    async fn faulted(
-        &self,
-        fault: ExchangeFault,
-        configuration: &Nexus::Configuration,
-    ) -> Continuation {
+    async fn faulted(&self, fault: ExchangeFault) -> Continuation {
         let _ = self
-            .deliver(Delivery::End(Conclusion::Faulted(fault)), configuration)
+            .deliver(Delivery::End(Conclusion::Faulted(fault)))
             .await;
         self.end().await;
         Continuation::Ended
     }
 
-    async fn deliver(
-        &self,
-        delivery: Delivery<Nexus::Response>,
-        configuration: &Nexus::Configuration,
-    ) -> Result<(), ExchangeError> {
+    async fn deliver(&self, delivery: Delivery<Nexus::Response>) -> Result<(), ExchangeError> {
         let mut writing = self.writing.lock().await;
         writing
-            .write_value_async(
-                &delivery,
-                configuration.transport_timeout(),
-                configuration.frame_capacity(),
-            )
+            .write_value_async(&delivery, self.deadline, FrameCapacity::default())
             .await
     }
 

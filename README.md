@@ -4,7 +4,12 @@
 workspace, `nexus-exchange`, `nexus-querying` and `nexus-serving` are the
 serving every Nexus shares: its socket names and lanes, the querying end of a
 connection, and the daemon's listeners, meta and public connections, one
-exchange on each, and emission lane, which a Nexus fills with its own bodies. `nexus` owns the standard
+exchange on each, and emission lane, which a Nexus fills with its own bodies.
+A Nexus starts from one `Bootstrap` frame, its place and its admission (a
+frame deadline and a retry delay), makes its place's runtime directory its
+user's alone (mode 0700) at each start, bounds every frame by Signal's own
+largest, and keeps nobody out: each public connection is served under the
+authority the Nexus gives its caller's kernel credentials. `nexus` owns the standard
 ontology shared by every long-running Nexus while component repositories own
 their domain configuration, signal contracts, Sema records, and effects.
 

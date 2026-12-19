@@ -1,11 +1,11 @@
 [package]
 name = "nexus-serving"
-version = "0.13.1"
+version = "0.13.2"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/LiGoldragon/nexus"
-description = "The serving every Nexus daemon shares: its sockets, paired-peer admission, the meta and public exchange loops and the emission lane to its translator."
+description = "The serving every Nexus daemon shares: its sockets, peer admission, the meta and public exchange loops and the emission lane to its translator."
 publish = false
 
 [features]
@@ -20,7 +20,7 @@ futures-channel = { version = "0.3.34", default-features = false, features = ["s
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "async-await-macro", "channel", "io", "sink"] }
 mio = { version = "1.2", features = ["log", "net"] }
 nexus = { path = "../nexus", version = "0.19.0" }
-nexus-exchange = { path = "../exchange", version = "0.12.0" }
+nexus-exchange = { path = "../exchange", version = "0.12.1" }
 protos = { git = "https://github.com/LiGoldragon/protos", rev = "e1d7e966f5c2fbaa62c6fa543f1717f461eaa2a3", optional = true }
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
 shared-translator = { package = "translator", git = "https://github.com/LiGoldragon/translator", rev = "6c878ba8cc8ab7ae1de89b3a5dbd7a91f62cbcd1", default-features = false, features = ["unix"] }

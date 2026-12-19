@@ -1,5 +1,85 @@
 # Upgrades
 
+## nexus-exchange 0.12.1 and nexus-serving 0.13.2 — the start, the bounds and the reach of a Nexus
+
+The Bootstrap a Nexus starts with is `{ Place Admission }`; the Admission is two
+times; every frame a Nexus admits is bounded by Signal's own
+`MAXIMUM_SIGNAL_BYTES`; and every public connection is served under the
+authority the Nexus gives its own caller's kernel credentials, with no paired
+translator told apart. Pins are unchanged: signal 18.0.0 (1ba7c85), translator
+0.14.0 (6c878ba), Ethos Zero 52.0.1 (ffd49c2). `nexus` stays 0.19.0.
+nexus-querying is untouched and stays 0.12.0. Each is a revision, by vision
+versioning: no Matrix format changes. The generated files of nexus-exchange and nexus-serving are regenerated.
+
+Greetings that moved (`Contracted::CONTRACT_DIGEST`):
+
+| Type | Before | After |
+|---|---|---|
+| `nexus_serving::NexusBootstrap`, now `Bootstrap` | 4089566593428898789 | -7276244714331850277 |
+| `nexus_exchange::Admission` | -7936513795098256278 | -7384829136888613630 |
+
+A contract whose greeting reaches `Bootstrap` or `Admission` moves with them.
+
+What is renamed:
+
+- `NexusBootstrap` is `Bootstrap`, with `place` and `admission` alone.
+- `Admission.{ FrameDeadlineMilliseconds FrameCapacityBytes
+  RetryDelayMilliseconds }` is `Admission.{ FrameDeadline RetryDelay }`;
+  `FrameDeadline` and `RetryDelay` are `Integer`, in milliseconds as before.
+  Fields: `frame_deadline`, `retry_delay`.
+
+What goes:
+
+- `InstanceId` and `NexusBootstrap.peer_identity` and `.instance_id`.
+- The frame capacity: `FrameCapacityBytes`, `ValidAdmission::frame_capacity`
+  and the capacity that `TransportBounded` named. Every frame is bounded by
+  `signal::MAXIMUM_SIGNAL_BYTES`.
+- `TransportBounded` (`transport_timeout`, `frame_capacity`), and the bound on
+  `PublicServing::Configuration`, which is now `Send + Sync + 'static` only.
+  The public and meta sockets read a frame once begun within the Admission's
+  frame deadline, handed from the Bootstrap.
+- `PairedPeer`, `PeerMatching`, `PeerAdmitting::translator()`,
+  `Listeners::translator()`, and the `PeerIdentity` taken at `Listeners::bind`.
+- The `timeout` and `capacity` parameters of `Emitting::emit`, and
+  `From<PathBuf> for EmissionLane`.
+
+What is new:
+
+- `RUNTIME_DIRECTORY_MODE` (0o700) and `RuntimeDirectory::prepared`, which
+  `Listeners::bind` calls first: the place's runtime directory is made, with
+  its parents if absent, and its mode set to 0700 at each start, whatever it
+  was. Every socket of a Nexus is in it.
+- `EmissionLane::new(translator_socket, admission)`: the lane holds the
+  admission's frame deadline, which bounds only writing the request and
+  reading a frame once begun. The Nexus waits for the answer's first byte with
+  no time of its own; an answer that outgrows Signal's largest frame is
+  `Unobserved::Unanswered`.
+
+What each consumer must change:
+
+- The pair launcher in translator writes `Bootstrap.{ Place Admission }`: no
+  peer identity and no instance identifier, and an Admission of
+  `{ frame_deadline retry_delay }` with no capacity. `translator`'s
+  `unix::Admission::new` still asks for a capacity; this crate hands it
+  `signal::MAXIMUM_SIGNAL_BYTES` in `ValidAdmission::try_from`, a place the
+  translator should follow by dropping the capacity from its own admission.
+- Each daemon reading `NexusBootstrap` reads `Bootstrap`, and no longer reads a
+  peer identity or an instance identifier from it.
+- `Listeners::bind(&place, admission)` takes no translator identity.
+- Each `PeerAdmitting` body deletes `translator()`; `peer(&caller)` is now every
+  public connection's authority, the translator's included. It matches the
+  caller to a peer the Nexus keeps from meta, or serves it as its own user.
+- Each `Emitting` caller builds its lane with `EmissionLane::new(socket,
+  listeners.admission())` and calls `emit(&emission)`.
+- Each `TransportBounded` impl is deleted; `PublicConnection::serve` and
+  `MetaConnection::serve` take the `ValidAdmission` where `serve` took the
+  configuration (`PublicConnection::serve(stream, authority, nexus,
+  admission)`).
+- Every `ValidAdmission` built by hand loses `frame_capacity`.
+
+To upgrade: repin nexus-exchange 0.12.1 and nexus-serving 0.13.2 together; the translator pair launcher and every daemon
+change together with them.
+
 ## nexus 0.19.0, nexus-serving 0.13.1 — the subscriber's mailbox
 
 `Publisher<State, Change>` keeps its name and its one current state, read by

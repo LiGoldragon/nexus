@@ -2,7 +2,7 @@
 //! socket's are.
 //!
 //! A meta connection is a public connection that admits every peer and
-//! whose bounds are the bootstrap admission's: its one
+//! whose frame deadline is the bootstrap admission's: its one
 //! exchange on a task of its own, answered once or with every frame of a
 //! stream, and ended with `Delivery::End`. The bodies and the serving are hand-written:
 //! [`MetaAnswering::answer`] yields [`Reply`], generic over the Nexus's own
@@ -12,14 +12,12 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
-use std::time::Duration;
 
 use nexus_exchange::{Named, ValidAdmission};
 use shared_translator::Caller;
-use signal::{Delivery, Dispatch, FrameCapacity, Greeting, Restorable, Signal, Signalizable};
+use signal::{Delivery, Dispatch, Greeting, Restorable, Signal, Signalizable};
 
 use crate::closing::SubscriptionClosing;
-use crate::generated::TransportBounded;
 use crate::public::{ConnectionServing, PublicConnection, PublicServing, Reply};
 
 /// The bodies a Nexus writes for its meta socket.
@@ -54,8 +52,8 @@ pub trait MetaServing {
     type Answering: MetaAnswering;
 
     /// Serves an accepted meta connection until its exchange ends, the
-    /// peer closes it or breaks the protocol, each frame within the
-    /// admission's deadline and capacity; after the greeting the connection
+    /// peer closes it or breaks the protocol, each frame once begun within
+    /// the admission's deadline and Signal's largest frame; after the greeting the connection
     /// may be quiet before its query for as long as the peer likes, and
     /// a subscription on it goes on answering until its stream finishes.
     fn serve(
@@ -79,32 +77,12 @@ where
         answering: Arc<Answering>,
         admission: ValidAdmission,
     ) -> impl Future<Output = ()> + Send + 'static {
-        let bounds = Arc::new(MetaBounds { admission });
         PublicConnection::<MetaSide<Answering>>::serve(
             stream,
             (),
-            MetaSide {
-                answering,
-                bounds: Arc::clone(&bounds),
-            },
-            bounds,
+            MetaSide { answering },
+            admission,
         )
-    }
-}
-
-/// The bounds a meta connection is served within: the bootstrap admission's,
-/// which hold before the Nexus is configured.
-struct MetaBounds {
-    admission: ValidAdmission,
-}
-
-impl TransportBounded for MetaBounds {
-    fn transport_timeout(&self) -> Duration {
-        self.admission.deadline
-    }
-
-    fn frame_capacity(&self) -> FrameCapacity {
-        FrameCapacity::from(self.admission.frame_capacity)
     }
 }
 
@@ -113,14 +91,12 @@ impl TransportBounded for MetaBounds {
 /// its stream finishes or the peer abandons it.
 struct MetaSide<Answering> {
     answering: Arc<Answering>,
-    bounds: Arc<MetaBounds>,
 }
 
 impl<Answering> Clone for MetaSide<Answering> {
     fn clone(&self) -> Self {
         Self {
             answering: Arc::clone(&self.answering),
-            bounds: Arc::clone(&self.bounds),
         }
     }
 }
@@ -132,13 +108,13 @@ impl<Answering: MetaAnswering> PublicServing for MetaSide<Answering> {
     type Output = Answering::Response;
     type State = Answering::State;
     type Change = Answering::Change;
-    type Configuration = MetaBounds;
+    type Configuration = ();
     type Authority = ();
     type Grant = ();
     type Input = Answering::Query;
 
-    fn configuration(&self) -> Option<Arc<MetaBounds>> {
-        Some(Arc::clone(&self.bounds))
+    fn configuration(&self) -> Option<Arc<()>> {
+        Some(Arc::new(()))
     }
 
     fn admitted(
@@ -154,7 +130,7 @@ impl<Answering: MetaAnswering> PublicServing for MetaSide<Answering> {
         &self,
         _grant: (),
         input: Self::Query,
-        _configuration: Arc<MetaBounds>,
+        _configuration: Arc<()>,
     ) -> Reply<Self::Response, Self::State, Self::Change> {
         self.answering.answer(input)
     }

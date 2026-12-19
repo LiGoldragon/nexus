@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-exchange"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "datom-codec",
  "libc",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-serving"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "datom-codec",
  "futures-channel",

@@ -174,21 +174,14 @@ pub enum Kind {
     feature = "datom",
     derive(datom_codec::Datomizable, datom_codec::Compositional)
 )]
-pub struct FrameDeadlineMilliseconds(pub i64);
+pub struct FrameDeadline(pub i64);
 #[rustfmt::skip]
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(
     feature = "datom",
     derive(datom_codec::Datomizable, datom_codec::Compositional)
 )]
-pub struct FrameCapacityBytes(pub i64);
-#[rustfmt::skip]
-#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(
-    feature = "datom",
-    derive(datom_codec::Datomizable, datom_codec::Compositional)
-)]
-pub struct RetryDelayMilliseconds(pub i64);
+pub struct RetryDelay(pub i64);
 #[rustfmt::skip]
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(
@@ -196,9 +189,8 @@ pub struct RetryDelayMilliseconds(pub i64);
     derive(datom_codec::Datomizable, datom_codec::Compositional)
 )]
 pub struct Admission {
-    pub frame_deadline_milliseconds: FrameDeadlineMilliseconds,
-    pub frame_capacity_bytes: FrameCapacityBytes,
-    pub retry_delay_milliseconds: RetryDelayMilliseconds,
+    pub frame_deadline: FrameDeadline,
+    pub retry_delay: RetryDelay,
 }
 #[rustfmt::skip]
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
@@ -379,34 +371,26 @@ impl ::signal::Contracted for Kind {
     );
 }
 #[rustfmt::skip]
-impl ::signal::Contracted for FrameDeadlineMilliseconds {
+impl ::signal::Contracted for FrameDeadline {
     const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-        ::signal::ContractDigest(6662415621601181745i64),
+        ::signal::ContractDigest(-2195334945785095285i64),
         &[],
     );
 }
 #[rustfmt::skip]
-impl ::signal::Contracted for FrameCapacityBytes {
+impl ::signal::Contracted for RetryDelay {
     const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-        ::signal::ContractDigest(-2561265475076997178i64),
-        &[],
-    );
-}
-#[rustfmt::skip]
-impl ::signal::Contracted for RetryDelayMilliseconds {
-    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-        ::signal::ContractDigest(-1119749825639536757i64),
+        ::signal::ContractDigest(8739919653069353473i64),
         &[],
     );
 }
 #[rustfmt::skip]
 impl ::signal::Contracted for Admission {
     const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-        ::signal::ContractDigest(7842754587306991419i64),
+        ::signal::ContractDigest(-480393649253462977i64),
         &[
-            <FrameDeadlineMilliseconds as ::signal::Contracted>::CONTRACT_DIGEST,
-            <FrameCapacityBytes as ::signal::Contracted>::CONTRACT_DIGEST,
-            <RetryDelayMilliseconds as ::signal::Contracted>::CONTRACT_DIGEST,
+            <FrameDeadline as ::signal::Contracted>::CONTRACT_DIGEST,
+            <RetryDelay as ::signal::Contracted>::CONTRACT_DIGEST,
         ],
     );
 }

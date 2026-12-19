@@ -18,11 +18,15 @@ default and is never part of mutable configuration. This prevents a Configure
 request from redirecting the next start to an empty database and losing the
 component's existing domain state.
 
-A Nexus keeps nobody out. Its sockets are made in its place's runtime
-directory, and who may reach them is the host's: its users, its kernel and
-that directory's mode. No socket refuses a caller; the public socket tells the
-paired translator from every other caller only to serve each under its own
-authority.
+A Nexus keeps nobody out. At each start, before it binds, it makes its place's
+runtime directory, with its parents if absent, and sets its mode to 0700
+(`RUNTIME_DIRECTORY_MODE`), its user's alone; every socket of the Nexus is in
+it, and who may reach them is the host's: its users, its kernel and that
+mode. No socket refuses a caller. The public socket serves every connection
+under `PeerAdmitting::peer(&caller)`, the caller being the connection's own
+kernel credentials (SO_PEERCRED): each Nexus's body matches them to a peer it
+keeps from meta, or serves the caller as its own user. The translator is not a
+distinct peer, and no Caller is carried in a signal.
 
 `Unobserved` and `Rejection` are how an emission ends when it ends in no
 outcome: `Unsubmitted`, no translator took it whole; `Rejected`, the
@@ -100,7 +104,8 @@ consumer is a crate of its own:
 - `nexus-exchange` is what both sides of a socket share: the socket names a
   Nexus's `ComponentName` gives and its Memory file, `<name>.memory` in its
   place's state directory (`MemoryPlacing::memory_path`), the bootstrap `Admission` a pair launcher
-  hands both processes and its checked `ValidAdmission`, the blocking half of
+  hands both processes, two times, `FrameDeadline` and `RetryDelay`, in
+  milliseconds, and its checked `ValidAdmission`, the blocking half of
   `signal`'s exchange layer, the translator's lane frames, whose text
   answers end with one `Ended` or `Failed` frame. Its `datom`
   feature is the one per-consumer feature: the translator's text side may
@@ -109,14 +114,16 @@ consumer is a crate of its own:
   which a translator or a test greets and opens its one exchange on, for
   every exchange is one connection, dialed by the side that begins it;
   `ExchangeFollowing` reads that exchange's answers until its end.
-- `nexus-serving` is the daemon side. `Listeners` binds the meta socket at
-  start and the public socket once the Nexus is configured; neither refuses a
-  caller. The public socket serves the paired translator, pinned by pidfd,
-  under the translator's authority, and every other caller under the
-  authority the Nexus's `PeerAdmitting` gives it. `PublicConnection` serves each accepted public
-  connection on the runtime, and `MetaConnection` each meta connection, the
-  same serving within the bootstrap admission's bounds: the greeting within
-  the transport timeout, then the connection's one query, its exchange on a
+- `nexus-serving` is the daemon side. `Listeners` makes the runtime directory
+  its user's alone and binds the meta socket at start, and the public socket
+  once the Nexus is configured; neither refuses a caller. The public socket
+  serves every connection under the authority the Nexus's `PeerAdmitting`
+  gives the connection's own kernel credentials. `PublicConnection` serves
+  each accepted public connection on the runtime, and `MetaConnection` each
+  meta connection, the same serving: a frame once begun is read within the
+  bootstrap admission's frame deadline and within Signal's own largest frame,
+  `signal::MAXIMUM_SIGNAL_BYTES`, for every Nexus alike, with the greeting
+  first, then the connection's one query, its exchange on a
   task of its own, its attempt on the blocking pool, answered once or with
   each frame of a `signal::Stream` as one `Delivery::Answer`; every
   exchange, a one-answer exchange after its answer and a subscription after
@@ -125,16 +132,19 @@ consumer is a crate of its own:
   which abandons the exchange; a frame after the query ends it faulted. A
   meta Subscribe of the configuration is such a stream: it stays open,
   carrying each change the Nexus makes. The
-  emission lane sends one external effect to the translator as a Signal value
-  and reads its outcome back, or how it went `Unobserved`; a `Failed` frame
-  on the emission lane carries the Signal of a `Rejection`.
-  `NexusBootstrap` is the one frame a Nexus starts with, written by the pair
-  launcher: its `Place`, its `Admission`, its paired translator's
-  `PeerIdentity` and the `InstanceId` of this run; `BootstrapReading` reads
-  it.
+  emission lane, holding the admission's frame deadline, sends one external
+  effect to the translator as a Signal value and reads its outcome back, or
+  how it went `Unobserved`: the frame deadline bounds only writing the request
+  and reading a frame once begun, the Nexus waits for the answer's first byte
+  with no time of its own (a call's time is inside its emission), and an
+  answer that outgrows Signal's largest frame is `Unanswered`. A `Failed`
+  frame on the emission lane carries the Signal of a `Rejection`.
+  `Bootstrap` is the one frame a Nexus starts with, written by the pair
+  launcher: its `Place` and its `Admission`; `BootstrapReading` reads it. The
+  Admission is in no Nexus's contract and on no meta.
 
-A Nexus implements `MetaAnswering`, `PublicServing`, `TransportBounded`,
-`PeerAdmitting` and `Named` with its own bodies. Whatever Ethos can declare
+A Nexus implements `MetaAnswering`, `PublicServing`, `PeerAdmitting` and
+`Named` with its own bodies. Whatever Ethos can declare
 is declared in `crates/exchange/ethos/exchange.ethos` and
 `crates/serving/ethos/serving.ethos`; what is hand-written is what Ethos
 cannot name: sockets, locks and channels, futures, generic

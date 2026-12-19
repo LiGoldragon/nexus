@@ -29,39 +29,14 @@ pub enum Continuation {
     Ended,
 }
 #[rustfmt::skip]
-#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(
-    feature = "datom",
-    derive(datom_codec::Datomizable, datom_codec::Compositional)
-)]
-#[rkyv(derive(PartialEq, Eq, PartialOrd, Ord))]
-pub struct InstanceId(pub alloc::string::String);
-#[cfg(feature = "datom")]
-#[rustfmt::skip]
-impl datom_codec::Keying for InstanceId {
-    fn as_word(&self) -> &str {
-        datom_codec::Keying::as_word(&self.0)
-    }
-    fn from_word(word: &str) -> Self {
-        Self(datom_codec::Keying::from_word(word))
-    }
-}
-#[rustfmt::skip]
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(
     feature = "datom",
     derive(datom_codec::Datomizable, datom_codec::Compositional)
 )]
-pub struct NexusBootstrap {
+pub struct Bootstrap {
     pub place: shared_translator::Place,
     pub admission: nexus_exchange::Admission,
-    pub peer_identity: shared_translator::PeerIdentity,
-    pub instance_id: InstanceId,
-}
-#[rustfmt::skip]
-pub trait TransportBounded {
-    fn transport_timeout(&self) -> std::time::Duration;
-    fn frame_capacity(&self) -> signal::FrameCapacity;
 }
 #[rustfmt::skip]
 pub trait BootstrapReading: Sized {
@@ -86,21 +61,12 @@ impl ::signal::Contracted for Continuation {
     );
 }
 #[rustfmt::skip]
-impl ::signal::Contracted for InstanceId {
+impl ::signal::Contracted for Bootstrap {
     const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-        ::signal::ContractDigest(-3899524225767675697i64),
-        &[],
-    );
-}
-#[rustfmt::skip]
-impl ::signal::Contracted for NexusBootstrap {
-    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-        ::signal::ContractDigest(4634836098642159037i64),
+        ::signal::ContractDigest(-4843096144725262444i64),
         &[
             <::shared_translator::Place as ::signal::Contracted>::CONTRACT_DIGEST,
             <::nexus_exchange::Admission as ::signal::Contracted>::CONTRACT_DIGEST,
-            <::shared_translator::PeerIdentity as ::signal::Contracted>::CONTRACT_DIGEST,
-            <InstanceId as ::signal::Contracted>::CONTRACT_DIGEST,
         ],
     );
 }

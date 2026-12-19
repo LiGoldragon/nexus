@@ -6,36 +6,38 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use nexus::{Rejection, Unobserved};
-use nexus_exchange::DeadlineStream;
 use nexus_exchange::lane::{Frame, IdleLaneReading, Kind, Lane, LaneWriting};
+use nexus_exchange::{DeadlineStream, ValidAdmission};
 use signal::{ByteViewable, Restorable, Signal, Signalizable};
 
-/// The translator's public socket, which the Nexus's emissions go to.
+/// The translator's public socket, which the Nexus's emissions go to, and the
+/// admission's frame deadline they are written and read once begun within.
 pub struct EmissionLane {
     translator_socket: PathBuf,
+    frame_deadline: Duration,
 }
 
-impl From<PathBuf> for EmissionLane {
-    fn from(translator_socket: PathBuf) -> Self {
-        Self { translator_socket }
+impl EmissionLane {
+    pub fn new(translator_socket: PathBuf, admission: ValidAdmission) -> Self {
+        Self {
+            translator_socket,
+            frame_deadline: admission.deadline,
+        }
     }
 }
 
 pub trait Emitting {
     /// Sends one emission and returns its outcome, or how it went
-    /// unobserved: the request is written whole within `timeout`, the answer
-    /// may be long in coming and is then read within `timeout`, each frame
-    /// within `capacity`. [`Unobserved::Unsubmitted`]: no translator took the
+    /// unobserved: the request is written whole within the lane's frame
+    /// deadline; the Nexus then waits for the answer's first byte with no time
+    /// of its own, the call's time being inside the emission, and reads the
+    /// frame once begun within the frame deadline. Every frame is within
+    /// Signal's largest. [`Unobserved::Unsubmitted`]: no translator took the
     /// emission whole. [`Unobserved::Rejected`]: the translator refused it
     /// before the call. In both, nothing was done. [`Unobserved::Unanswered`]:
-    /// the connection ended before an outcome was read, and the call may
-    /// have been made.
-    fn emit<Emission, Outcome>(
-        &self,
-        emission: &Emission,
-        timeout: Duration,
-        capacity: usize,
-    ) -> Result<Outcome, Unobserved>
+    /// the connection ended before an outcome was read, or the answer
+    /// outgrew Signal's largest frame, and the call may have been made.
+    fn emit<Emission, Outcome>(&self, emission: &Emission) -> Result<Outcome, Unobserved>
     where
         Emission: Signalizable,
         Outcome: rkyv::Archive,
@@ -45,19 +47,13 @@ pub trait Emitting {
 }
 
 impl Emitting for EmissionLane {
-    fn emit<Emission, Outcome>(
-        &self,
-        emission: &Emission,
-        timeout: Duration,
-        capacity: usize,
-    ) -> Result<Outcome, Unobserved>
+    fn emit<Emission, Outcome>(&self, emission: &Emission) -> Result<Outcome, Unobserved>
     where
         Emission: Signalizable,
         Outcome: rkyv::Archive,
         Signal<Outcome>: Restorable<Outcome>,
     {
-        self.submit(emission, timeout, capacity)?
-            .answer(timeout, capacity)
+        self.submit(emission)?.answer(self.frame_deadline)
     }
 
     fn translator_socket(&self) -> &std::path::Path {
@@ -71,13 +67,11 @@ impl EmissionLane {
     fn submit<Emission: Signalizable>(
         &self,
         emission: &Emission,
-        timeout: Duration,
-        capacity: usize,
     ) -> Result<UnixStream, Unobserved> {
         let unsubmitted = |_| Unobserved::Unsubmitted;
         let stream = UnixStream::connect(&self.translator_socket).map_err(unsubmitted)?;
         let response_stream = stream.try_clone().map_err(unsubmitted)?;
-        let mut output = DeadlineStream::new(stream, timeout).map_err(unsubmitted)?;
+        let mut output = DeadlineStream::new(stream, self.frame_deadline).map_err(unsubmitted)?;
         let request = emission.signalize().map_err(|_| Unobserved::Unsubmitted)?;
         output
             .write_lane_frame_witness(
@@ -86,7 +80,7 @@ impl EmissionLane {
                     kind: Kind::Request,
                     payload: request.bytes().to_vec(),
                 },
-                capacity,
+                signal::MAXIMUM_SIGNAL_BYTES,
             )
             .map_err(|_| Unobserved::Unsubmitted)?;
         Ok(response_stream)
@@ -95,20 +89,26 @@ impl EmissionLane {
 
 /// The connection a wholly submitted emission is answered on.
 trait EmissionAnswerReading {
-    /// The outcome the translator answered with, or how it went unobserved.
-    fn answer<Outcome>(self, timeout: Duration, capacity: usize) -> Result<Outcome, Unobserved>
+    /// The outcome the translator answered with, or how it went unobserved:
+    /// the wait for its first byte has no time, the frame once begun is read
+    /// within `frame_deadline` and Signal's largest frame.
+    fn answer<Outcome>(self, frame_deadline: Duration) -> Result<Outcome, Unobserved>
     where
         Outcome: rkyv::Archive,
         Signal<Outcome>: Restorable<Outcome>;
 }
 
 impl EmissionAnswerReading for UnixStream {
-    fn answer<Outcome>(self, timeout: Duration, capacity: usize) -> Result<Outcome, Unobserved>
+    fn answer<Outcome>(self, frame_deadline: Duration) -> Result<Outcome, Unobserved>
     where
         Outcome: rkyv::Archive,
         Signal<Outcome>: Restorable<Outcome>,
     {
-        let Ok(Some(body)) = UnixStream::read_lane_frame_after_idle(self, timeout, capacity) else {
+        let Ok(Some(body)) = UnixStream::read_lane_frame_after_idle(
+            self,
+            frame_deadline,
+            signal::MAXIMUM_SIGNAL_BYTES,
+        ) else {
             return Err(Unobserved::Unanswered);
         };
         match (body.lane, body.kind) {

@@ -15,7 +15,7 @@ use nexus_exchange::{
 use nexus_querying::{ExchangeFollowing, Patience, Querying, QueryingConnection};
 use nexus_serving::{
     ConnectionServing, MetaAnswering, MetaConnection, MetaServing, PublicConnection, PublicServing,
-    Reply, SubscriptionClosing, TransportBounded,
+    Reply, SubscriptionClosing,
 };
 use signal::{
     Conclusion, ContractDigest, Contracted, Delivery, ExchangeFault, FrameCapacity, FrameReading,
@@ -54,18 +54,6 @@ impl Named for Counter {
 
     fn title() -> ComponentTitle {
         ComponentTitle("Counter Nexus".into())
-    }
-}
-
-struct Bounds;
-
-impl TransportBounded for Bounds {
-    fn transport_timeout(&self) -> Duration {
-        Duration::from_millis(500)
-    }
-
-    fn frame_capacity(&self) -> FrameCapacity {
-        FrameCapacity::from(4096)
     }
 }
 
@@ -140,7 +128,6 @@ impl SettingNexus {
 fn admission() -> ValidAdmission {
     ValidAdmission {
         deadline: Duration::from_millis(500),
-        frame_capacity: 4096,
         retry_delay: Duration::from_millis(5),
     }
 }
@@ -152,13 +139,13 @@ impl PublicServing for CounterNexus {
     type Output = Response;
     type State = u32;
     type Change = u32;
-    type Configuration = Bounds;
+    type Configuration = ();
     type Authority = ();
     type Grant = ();
     type Input = Query;
 
-    fn configuration(&self) -> Option<Arc<Bounds>> {
-        Some(Arc::new(Bounds))
+    fn configuration(&self) -> Option<Arc<()>> {
+        Some(Arc::new(()))
     }
 
     fn admitted(
@@ -174,7 +161,7 @@ impl PublicServing for CounterNexus {
         &self,
         _grant: (),
         input: Query,
-        _configuration: Arc<Bounds>,
+        _configuration: Arc<()>,
     ) -> Reply<Response, u32, u32> {
         match input {
             Query::Count(count) | Query::Set(count) => Reply::Once(Response::Counted(count + 1)),
@@ -260,7 +247,7 @@ fn public(runtime: &tokio::runtime::Runtime) -> QueryingConnection<Query, Respon
         server,
         (),
         CounterNexus,
-        Arc::new(Bounds),
+        admission(),
     ));
     greeted(client)
 }
