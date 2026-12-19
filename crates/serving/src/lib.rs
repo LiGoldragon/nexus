@@ -24,6 +24,9 @@
 //! the call, or unanswered. A Nexus waits for an outcome with no time of its
 //! own; the call's time is inside its emission. A Nexus starts from the one
 //! [`Bootstrap`] frame its pair launcher writes: its place and its admission.
+//! A paired Nexus reads it with [`Bootstrapped::read`] and binds with
+//! [`Bootstrapped::bind_listeners`]; public publication then consumes the
+//! attached return channel and writes one [`BootstrapReply`].
 //!
 //! What a Nexus writes is its own bodies: [`MetaAnswering`] answers a meta
 //! query once or with a stream, [`PublicServing`] admits a public query and
@@ -48,10 +51,10 @@ mod public;
 mod reach;
 
 pub use asynchronous::{AsyncFrameReading, AsyncValueWriting};
-pub use bootstrap::{BootstrapReading, BootstrapReply, BootstrapReturn, BootstrapReturning};
+pub use bootstrap::{BootstrapReading, BootstrapReturn, BootstrapSending, Bootstrapped};
 pub use closing::{Closable, SubscriptionClosing};
 pub use emission::{EmissionLane, Emitting};
-pub use generated::{Bootstrap, Closing, Continuation};
+pub use generated::{Bootstrap, BootstrapReply, Closing, Continuation};
 pub use listener::{OwnedListener, SocketBinding};
 pub use listeners::{AcceptedPublic, Listeners, Listening, PeerAdmitting};
 pub use meta::{MetaAnswering, MetaConnection, MetaServing};

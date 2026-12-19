@@ -4,7 +4,8 @@ Library
   :std:io:[ Read ] ]
 [ Closing.[ Finished Withdrawn Abandoned ]             ; types
   Continuation.[ Going Ended ]
-  Bootstrap.{ Place Admission } ]                      ; the frame a Nexus starts with
+  Bootstrap.{ Place Admission }                       ; the frame a Nexus starts with
+  BootstrapReply.[ NexusListening TranslatorAcknowledged ] ] ; one reply on the bootstrap channel
 [ BootstrapReading.{ [ Sized ] [] []                   ; traits: the one bootstrap frame the pair launcher writes,
                      [ read_bootstrap:{ [ Read ] [ Result<Self ExchangeError> ] } ] } ]  ;   read within Signal's largest frame
 []                                                     ; associations

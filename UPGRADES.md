@@ -1,5 +1,12 @@
 # Upgrades
 
+## serving 0.13.7 — paired startup
+
+Use `Bootstrapped::<Bootstrap>::read` and `bind_listeners` for a paired
+Nexus. `publish_public` now reports the typed reply itself; the old raw-byte
+reply is gone. Update the pair launcher and both members together. The
+bootstrap frame itself and the Matrix format are unchanged.
+
 ## nexus 0.19.3 and serving 0.13.5 — Ethos Zero 52.0.3
 
 The flake and build dependency take Ethos Zero 52.0.3. The Nexus retains

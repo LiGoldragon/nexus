@@ -39,6 +39,16 @@ pub struct Bootstrap {
     pub admission: nexus_exchange::Admission,
 }
 #[rustfmt::skip]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "datom",
+    derive(datom_codec::Datomizable, datom_codec::Compositional)
+)]
+pub enum BootstrapReply {
+    NexusListening,
+    TranslatorAcknowledged,
+}
+#[rustfmt::skip]
 pub trait BootstrapReading: Sized {
     fn read_bootstrap<N: std::io::Read>(
         input: N,
@@ -68,5 +78,12 @@ impl ::signal::Contracted for Bootstrap {
             <::shared_translator::Place as ::signal::Contracted>::CONTRACT_DIGEST,
             <::nexus_exchange::Admission as ::signal::Contracted>::CONTRACT_DIGEST,
         ],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for BootstrapReply {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(-7330366405720301418i64),
+        &[],
     );
 }

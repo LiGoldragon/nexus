@@ -1,6 +1,6 @@
 [package]
 name = "nexus-serving"
-version = "0.13.6"
+version = "0.13.7"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -23,6 +23,7 @@ nexus = { path = "../nexus", version = "0.19.3" }
 nexus-exchange = { path = "../exchange", version = "0.13.1" }
 protos = { git = "https://github.com/LiGoldragon/protos", rev = "e1d7e966f5c2fbaa62c6fa543f1717f461eaa2a3", optional = true }
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
+rustix = { version = "1", features = ["fs", "net"] }
 shared-translator = { package = "translator", git = "https://github.com/LiGoldragon/translator", rev = "cf8c7aa400745e858e8abad2c2ff5f9b3ce72e31", default-features = false, features = ["unix"] }
 signal = { git = "https://github.com/LiGoldragon/signal", rev = "c495fc62b42450b0718ae24d8989c92a71c103f5", default-features = false }
 tokio = { version = "1.53.1", default-features = false, features = ["rt", "net", "io-util", "time", "sync", "macros", "signal", "tracing"] }

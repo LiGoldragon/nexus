@@ -1,12 +1,10 @@
 //! A Nexus's bootstrap is the one frame its pair launcher writes, read back
 //! whole, in the bytes the Nexus read before the frame was shared.
 
-use nexus_exchange::{Admission, FrameDeadline, RetryDelay};
-use nexus_serving::{
-    Bootstrap, BootstrapReading, BootstrapReply, BootstrapReturn, BootstrapReturning,
-};
+use nexus_exchange::{Admission, FrameDeadline, RetryDelay, ValueRestoring};
+use nexus_serving::{Bootstrap, BootstrapReading, BootstrapReply, BootstrapSending, Bootstrapped};
 use shared_translator::placement::{Place, PlaceName, Runtime, State};
-use signal::{ByteViewable, FrameCapacity, FrameWriting, Signalizable};
+use signal::{ByteViewable, FrameCapacity, FrameReading, FrameWriting, Signalizable};
 use std::io::Read;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -42,7 +40,25 @@ fn a_bootstrap_frame_is_read_back_whole() {
 }
 
 #[test]
-fn a_child_reports_listening_on_the_bootstrap_channel_after_input_closes() {
+fn explicitly_paired_input_can_report_after_the_bootstrap_input_closes() {
+    let (mut launcher, member) = UnixStream::pair().unwrap();
+    launcher.send_bootstrap(&member, &bootstrap()).unwrap();
+    let (received, reply) = Bootstrapped::<Bootstrap>::read(member)
+        .unwrap()
+        .into_parts();
+    assert_eq!(received, bootstrap());
+    reply.unwrap().translator_acknowledged();
+    let reply: BootstrapReply = launcher
+        .read_frame(FrameCapacity::default())
+        .unwrap()
+        .restored()
+        .unwrap();
+    assert_eq!(reply, BootstrapReply::TranslatorAcknowledged);
+    assert_eq!(launcher.read(&mut [0]).unwrap(), 0);
+}
+
+#[test]
+fn unmarked_socket_input_has_no_reply_capability() {
     let (mut launcher, member) = UnixStream::pair().unwrap();
     launcher
         .write_frame(
@@ -51,20 +67,12 @@ fn a_child_reports_listening_on_the_bootstrap_channel_after_input_closes() {
         )
         .unwrap();
     launcher.shutdown(Shutdown::Write).unwrap();
-    let reply = BootstrapReturn::from_bootstrap_channel(&member)
+    let (received, reply) = Bootstrapped::<Bootstrap>::read(member)
         .unwrap()
-        .unwrap();
-    assert_eq!(Bootstrap::read_bootstrap(member).unwrap(), bootstrap());
-    reply.report(BootstrapReply::Listening).unwrap();
-
-    let mut message = Vec::new();
-    launcher.read_to_end(&mut message).unwrap();
-    assert_eq!(message.len(), 1);
-    assert_eq!(
-        BootstrapReply::try_from(message[0]).unwrap(),
-        BootstrapReply::Listening
-    );
-    assert!(BootstrapReply::try_from(message[0].wrapping_add(1)).is_err());
+        .into_parts();
+    assert_eq!(received, bootstrap());
+    assert!(reply.is_none());
+    assert_eq!(launcher.read(&mut [0]).unwrap(), 0);
 }
 
 /// The bootstrap as a Nexus declared it for itself before it was shared: a

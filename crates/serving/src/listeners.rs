@@ -1,6 +1,7 @@
 //! A Nexus's two listeners: the meta socket, bound at start, and the public
 //! socket, bound once the Nexus is configured.
 
+use std::io;
 use std::os::unix::net::UnixStream;
 use std::sync::{Condvar, Mutex};
 
@@ -9,7 +10,8 @@ use nexus_exchange::{AdmissionAccess, Named, RetryingAccept, SocketPaths, UnixAd
 use shared_translator::Caller;
 use shared_translator::placement::Place;
 
-use crate::bootstrap::BootstrapReply;
+use crate::bootstrap::{BootstrapReturn, Bootstrapped};
+use crate::generated::Bootstrap;
 use crate::listener::{OwnedListener, SocketBinding};
 use crate::reach::RuntimeDirectory;
 
@@ -17,9 +19,44 @@ use crate::reach::RuntimeDirectory;
 pub struct Listeners<Component> {
     paths: SocketPaths<Component>,
     meta: OwnedListener,
-    public: Mutex<Option<OwnedListener>>,
+    public: Mutex<PublicListener>,
     public_ready: Condvar,
     admission: UnixAdmission,
+}
+
+enum PublicListener {
+    Waiting(Option<BootstrapReturn>),
+    Published(OwnedListener),
+}
+
+impl Bootstrapped<Bootstrap> {
+    /// Binds the meta listener with the bootstrap's admission. The listener
+    /// takes responsibility for reporting when it first publishes public.
+    pub fn bind_listeners<Component: Named>(self) -> io::Result<Listeners<Component>> {
+        let (bootstrap, reply) = self.into_parts();
+        let admission = UnixAdmission::try_from(&bootstrap.admission)
+            .map_err(|detail| io::Error::new(io::ErrorKind::InvalidInput, detail))?;
+        Listeners::bind_with_return(&bootstrap.place, admission, reply)
+    }
+}
+
+impl<Component: Named> Listeners<Component> {
+    fn bind_with_return(
+        place: &Place,
+        admission: UnixAdmission,
+        reply: Option<BootstrapReturn>,
+    ) -> io::Result<Self> {
+        place.prepared()?;
+        let paths = SocketPaths::<Component>::from(place);
+        let meta = OwnedListener::bind(paths.meta.clone())?;
+        Ok(Self {
+            paths,
+            meta,
+            public: Mutex::new(PublicListener::Waiting(reply)),
+            public_ready: Condvar::new(),
+            admission,
+        })
+    }
 }
 
 /// A public connection with its accept-time credentials and authority.
@@ -52,8 +89,9 @@ pub trait Listening: Sized {
     fn stage_public(&self) -> std::io::Result<OwnedListener>;
 
     /// Hands the bound public socket to whoever waits to accept on it.
-    /// The returned event can be reported to the launcher: both sockets listen.
-    fn publish_public(&self, listener: OwnedListener) -> BootstrapReply;
+    /// On first publication, also reports that both sockets listen if the
+    /// launcher attached a return capability.
+    fn publish_public(&self, listener: OwnedListener);
 
     /// Accepts the next meta connection, to be served on the runtime by
     /// `MetaConnection`; only a listener that cannot accept is an error.
@@ -76,30 +114,24 @@ impl<Component: Named> Listening for Listeners<Component> {
     type Component = Component;
 
     fn bind(place: &Place, admission: UnixAdmission) -> std::io::Result<Self> {
-        place.prepared()?;
-        let paths = SocketPaths::<Component>::from(place);
-        let meta = OwnedListener::bind(paths.meta.clone())?;
-        Ok(Self {
-            paths,
-            meta,
-            public: Mutex::new(None),
-            public_ready: Condvar::new(),
-            admission,
-        })
+        Self::bind_with_return(place, admission, None)
     }
 
     fn stage_public(&self) -> std::io::Result<OwnedListener> {
         OwnedListener::bind(self.paths.public.clone())
     }
 
-    fn publish_public(&self, listener: OwnedListener) -> BootstrapReply {
+    fn publish_public(&self, listener: OwnedListener) {
         let mut public = self
             .public
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *public = Some(listener);
+        let previous = std::mem::replace(&mut *public, PublicListener::Published(listener));
         self.public_ready.notify_all();
-        BootstrapReply::Listening
+        drop(public);
+        if let PublicListener::Waiting(Some(reply)) = previous {
+            reply.nexus_listening();
+        }
     }
 
     fn accept_meta(&self) -> std::io::Result<UnixStream> {
@@ -117,15 +149,15 @@ impl<Component: Named> Listening for Listeners<Component> {
             .public
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        while public.is_none() {
+        let listener = loop {
+            if let PublicListener::Published(listener) = &*public {
+                break listener;
+            }
             public = self
                 .public_ready
                 .wait(public)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-        }
-        let listener = public
-            .as_ref()
-            .expect("public listener notified only after binding");
+        };
         let (stream, _) = listener
             .listener()
             .accept_with_retry(self.admission.retry_delay())?;
