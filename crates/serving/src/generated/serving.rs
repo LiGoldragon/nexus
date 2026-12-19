@@ -49,14 +49,6 @@ pub enum BootstrapReply {
     TranslatorAcknowledged,
 }
 #[rustfmt::skip]
-pub trait BootstrapReading: Sized {
-    fn read_bootstrap<N: std::io::Read>(
-        input: N,
-    ) -> core::result::Result<Self, nexus_exchange::ExchangeError>
-    where
-        Self: Sized;
-}
-#[rustfmt::skip]
 impl ::signal::Contracted for Closing {
     const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
         ::signal::ContractDigest(3591160769937889i64),

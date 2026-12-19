@@ -8,7 +8,6 @@ use std::sync::{Condvar, Mutex};
 use nexus_exchange::lane::{PeerCalling, TransportError};
 use nexus_exchange::{AdmissionAccess, Named, RetryingAccept, SocketPaths, UnixAdmission};
 use shared_translator::Caller;
-use shared_translator::placement::Place;
 
 use crate::bootstrap::{BootstrapReturn, Bootstrapped};
 use crate::generated::Bootstrap;
@@ -16,6 +15,18 @@ use crate::listener::{OwnedListener, SocketBinding};
 use crate::reach::RuntimeDirectory;
 
 /// The listeners of the Nexus `Component` in one place.
+///
+/// They are built from the startup that owns the reply, not from a place
+/// and admission supplied on their own.
+///
+/// ```compile_fail
+/// use nexus_exchange::{Named, UnixAdmission};
+/// use nexus_serving::{Listeners, Listening};
+/// use shared_translator::placement::Place;
+/// fn skip_startup<Component: Named>(place: &Place, admission: UnixAdmission) {
+///     let _ = Listeners::<Component>::bind(place, admission);
+/// }
+/// ```
 pub struct Listeners<Component> {
     paths: SocketPaths<Component>,
     meta: OwnedListener,
@@ -25,7 +36,7 @@ pub struct Listeners<Component> {
 }
 
 enum PublicListener {
-    Waiting(Option<BootstrapReturn>),
+    Waiting(BootstrapReturn),
     Published(OwnedListener),
 }
 
@@ -36,20 +47,11 @@ impl Bootstrapped<Bootstrap> {
         let (bootstrap, reply) = self.into_parts();
         let admission = UnixAdmission::try_from(&bootstrap.admission)
             .map_err(|detail| io::Error::new(io::ErrorKind::InvalidInput, detail))?;
-        Listeners::bind_with_return(&bootstrap.place, admission, reply)
-    }
-}
-
-impl<Component: Named> Listeners<Component> {
-    fn bind_with_return(
-        place: &Place,
-        admission: UnixAdmission,
-        reply: Option<BootstrapReturn>,
-    ) -> io::Result<Self> {
+        let place = &bootstrap.place;
         place.prepared()?;
         let paths = SocketPaths::<Component>::from(place);
         let meta = OwnedListener::bind(paths.meta.clone())?;
-        Ok(Self {
+        Ok(Listeners {
             paths,
             meta,
             public: Mutex::new(PublicListener::Waiting(reply)),
@@ -83,16 +85,12 @@ pub trait PeerAdmitting {
 pub trait Listening: Sized {
     type Component;
 
-    /// Makes the place's runtime directory its user's alone, then binds the
-    /// meta socket.
-    fn bind(place: &Place, admission: UnixAdmission) -> std::io::Result<Self>;
-
     /// Binds the public socket, not yet accepting.
     fn stage_public(&self) -> std::io::Result<OwnedListener>;
 
     /// Hands the bound public socket to whoever waits to accept on it.
-    /// On first publication, also reports that both sockets listen if the
-    /// launcher attached a return capability.
+    /// On first publication, replies to the bootstrap sender that both
+    /// sockets listen. An unavailable reply channel is diagnosed.
     fn publish_public(&self, listener: OwnedListener);
 
     /// Accepts the next meta connection, to be served on the runtime by
@@ -115,10 +113,6 @@ pub trait Listening: Sized {
 impl<Component: Named> Listening for Listeners<Component> {
     type Component = Component;
 
-    fn bind(place: &Place, admission: UnixAdmission) -> std::io::Result<Self> {
-        Self::bind_with_return(place, admission, None)
-    }
-
     fn stage_public(&self) -> std::io::Result<OwnedListener> {
         OwnedListener::bind(self.paths.public.clone())
     }
@@ -131,7 +125,7 @@ impl<Component: Named> Listening for Listeners<Component> {
         let previous = std::mem::replace(&mut *public, PublicListener::Published(listener));
         self.public_ready.notify_all();
         drop(public);
-        if let PublicListener::Waiting(Some(reply)) = previous {
+        if let PublicListener::Waiting(reply) = previous {
             reply.nexus_listening();
         }
     }
@@ -202,10 +196,10 @@ impl<Component: Named> Listeners<Component> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nexus_exchange::{ComponentName, ComponentTitle};
-    use shared_translator::placement::{PlaceName, Runtime, State};
+    use crate::BootstrapSending;
+    use nexus_exchange::{ComponentName, ComponentTitle, FrameDeadline, RetryDelay};
+    use shared_translator::placement::{Place, PlaceName, Runtime, State};
     use shared_translator::{ProcessId, UserId};
-    use std::time::Duration;
 
     struct Source;
 
@@ -238,9 +232,20 @@ mod tests {
             runtime: Runtime(path.into()),
             state: State(path.into()),
         };
-        let time = Duration::from_secs(1);
-        let listeners =
-            Listeners::<Source>::bind(&place, UnixAdmission::new(time, time).unwrap()).unwrap();
+        let (mut sender, input) = UnixStream::pair().unwrap();
+        sender
+            .send_bootstrap(&Bootstrap {
+                place,
+                admission: nexus_exchange::Admission {
+                    frame_deadline: FrameDeadline(1000),
+                    retry_delay: RetryDelay(1000),
+                },
+            })
+            .unwrap();
+        let listeners = Bootstrapped::<Bootstrap>::read(input)
+            .unwrap()
+            .bind_listeners::<Source>()
+            .unwrap();
         listeners.publish_public(listeners.stage_public().unwrap());
 
         let _client = UnixStream::connect(&listeners.paths().public).unwrap();

@@ -11,9 +11,11 @@ use std::process::{Command, Stdio};
 
 use nexus_exchange::{
     Admission, ComponentName, ComponentTitle, FrameDeadline, Named, RetryDelay, SocketPaths,
-    UnixAdmission,
 };
-use nexus_serving::{Listeners, Listening, PeerAdmitting, RUNTIME_DIRECTORY_MODE};
+use nexus_serving::{
+    Bootstrap, BootstrapSending, Bootstrapped, Listeners, Listening, PeerAdmitting,
+    RUNTIME_DIRECTORY_MODE,
+};
 use shared_translator::Caller;
 use shared_translator::placement::{Place, PlaceName, Runtime, State};
 
@@ -62,12 +64,22 @@ fn place(runtime: &Path, state: &Path) -> Place {
     }
 }
 
-fn admission() -> UnixAdmission {
-    UnixAdmission::try_from(&Admission {
-        frame_deadline: FrameDeadline(1_000),
-        retry_delay: RetryDelay(10),
-    })
-    .expect("admission")
+fn bind(place: &Place) -> (Listeners<Probe>, UnixStream) {
+    let (mut sender, member) = UnixStream::pair().unwrap();
+    sender
+        .send_bootstrap(&Bootstrap {
+            place: place.clone(),
+            admission: Admission {
+                frame_deadline: FrameDeadline(1_000),
+                retry_delay: RetryDelay(10),
+            },
+        })
+        .unwrap();
+    let listeners = Bootstrapped::<Bootstrap>::read(member)
+        .unwrap()
+        .bind_listeners::<Probe>()
+        .unwrap();
+    (listeners, sender)
 }
 
 fn mode(path: &Path) -> u32 {
@@ -82,7 +94,7 @@ fn mode(path: &Path) -> u32 {
 fn a_caller_is_served_on_both_sockets() {
     let directory = fixture("served");
     let place = place(&directory, &directory);
-    let listeners = Listeners::<Probe>::bind(&place, admission()).expect("meta socket");
+    let (listeners, _launcher) = bind(&place);
     let paths = SocketPaths::<Probe>::from(&place);
 
     let _meta_caller = UnixStream::connect(&paths.meta).expect("meta connection");
@@ -109,8 +121,7 @@ fn a_runtime_directory_made_open_beforehand_is_its_users_alone_after_bind() {
         .expect("an open runtime directory");
     assert_eq!(mode(&runtime), 0o755);
 
-    let listeners =
-        Listeners::<Probe>::bind(&place(&runtime, &directory), admission()).expect("bind");
+    let (listeners, _launcher) = bind(&place(&runtime, &directory));
     assert_eq!(mode(&runtime), RUNTIME_DIRECTORY_MODE);
     assert_eq!(RUNTIME_DIRECTORY_MODE, 0o700);
 
@@ -123,8 +134,7 @@ fn an_absent_runtime_directory_is_made_with_its_parents_its_users_alone() {
     let directory = fixture("absent");
     let runtime = directory.join("nexus").join("probe");
 
-    let listeners =
-        Listeners::<Probe>::bind(&place(&runtime, &directory), admission()).expect("bind");
+    let (listeners, _launcher) = bind(&place(&runtime, &directory));
     assert_eq!(mode(&runtime), RUNTIME_DIRECTORY_MODE);
 
     drop(listeners);
@@ -148,7 +158,7 @@ fn the_other_process() {
 fn a_second_process_of_the_same_user_is_served() {
     let directory = fixture("second");
     let place = place(&directory, &directory);
-    let listeners = Listeners::<Probe>::bind(&place, admission()).expect("meta socket");
+    let (listeners, _launcher) = bind(&place);
     let public = listeners.stage_public().expect("public socket");
     listeners.publish_public(public);
     let paths = SocketPaths::<Probe>::from(&place);

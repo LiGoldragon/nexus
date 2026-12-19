@@ -152,12 +152,13 @@ consumer is a crate of its own:
   answer that outgrows Signal's largest frame is `Unanswered`. A `Failed`
   frame on the emission lane carries the Signal of a `Rejection`.
   `Bootstrap` is the one frame a Nexus starts with, written by the pair
-  launcher: its `Place` and its `Admission`. The pair launcher attaches the
-  member's socket endpoint to the frame's first byte with `SCM_RIGHTS`.
-  `Bootstrapped::read` reads the unchanged frame and keeps that explicit
-  capability, if present. The Nexus hands it to `Listeners` with
-  `bind_listeners`; publishing the public listener consumes it and returns
-  one `BootstrapReply::NexusListening` Signal frame on the same channel.
+  launcher: its `Place` and its `Admission`. It has no ancillary descriptor
+  or readiness mark. `Bootstrapped::read` reads the frame and retains a local
+  duplicate of the input for the reply. The Nexus gets its `Listeners` only
+  through `bind_listeners`, which transfers the obligation to reply.
+  Publishing the public listener writes one `BootstrapReply::NexusListening`
+  Signal frame on the same connection. A file or pipe is not a reply
+  destination; the failed reply is reported without stopping startup.
   The translator replies with `TranslatorAcknowledged` after its two
   listeners bind and its Listening is acknowledged. The Admission and both
   replies are outside every Nexus's public and meta contracts.

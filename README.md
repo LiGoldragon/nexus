@@ -15,12 +15,11 @@ authority the Nexus gives its caller's kernel credentials. `nexus` owns the stan
 ontology shared by every long-running Nexus while component repositories own
 their domain configuration, signal contracts, Sema records, and effects.
 
-In a pair, read standard input with `Bootstrapped::<Bootstrap>::read`, bind
-with its `bind_listeners`, then stage and publish the public listener. The
-first publication writes the `NexusListening` Signal reply automatically
-if the launcher attached a return capability. A bootstrap without that
-capability works standalone, including with a socket on standard input,
-and writes no reply.
+Read the bootstrap from standard input with `Bootstrapped::<Bootstrap>::read`
+and obtain the listeners from its `bind_listeners`. The first public
+publication answers with the `NexusListening` Signal frame on the same
+connection, with no mark on the bootstrap. If the input was a file or a
+pipe, the failure to reply is reported and the Nexus still starts.
 
 The first shared type is `ConfigurationState<C>`. A fresh Sema seeds it from
 the executable's built-in default. Ordinary Configure may update it while no

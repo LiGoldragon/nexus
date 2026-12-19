@@ -1,5 +1,13 @@
 # Upgrades
 
+## serving 0.13.9 — every Bootstrap is answered
+
+`Bootstrapped::<Bootstrap>::read` and `bind_listeners` are the only path
+to Nexus listeners; `BootstrapReading` and `Listening::bind` are gone.
+The child replies on its bootstrap connection with no readiness mark or
+ancillary descriptor. Update the launcher and both members together.
+The bootstrap value and Matrix format are unchanged.
+
 ## nexus 0.19.4 and serving 0.13.8 — the shared meta wire
 
 Remove `Listening` and `Acknowledged` from the Nexus's own meta Signal, and
