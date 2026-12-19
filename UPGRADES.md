@@ -1,5 +1,21 @@
 # Upgrades
 
+## serving 0.13.12 — close the readiness handoff
+
+Close fd 0 after decoding a standard-input bootstrap. A decoded startup
+that is dropped before the reply is attempted reports `ReplyDropped`;
+a non-socket input reports `ReplyNotSent` with `ENOTSOCK` and startup continues.
+
+Use the shared `TranslatorBootstrap` (and `TextLimits`, `NodeLimit` and
+`DepthLimit`); only that bootstrap can acknowledge translator readiness.
+`MetaConnection::serve` takes the opaque `AcceptedMeta` from
+`Listeners::accept_meta`. Pass `AcceptedPublic` from `Listeners::accept_public`
+to `PublicConnection::serve`; read the accepted authority and caller via
+`authority()` and `caller()`. Component answer and peer-admission traits
+remain extensible. The low-level socket binder remains usable by the
+translator but cannot construct either accepted connection. The bootstrap
+and reply wire formats are unchanged.
+
 ## serving 0.13.11 — restore the Matrix before binding
 
 Replace direct `Bootstrapped::bind_listeners` with

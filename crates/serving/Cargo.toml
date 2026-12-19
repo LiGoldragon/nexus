@@ -1,6 +1,6 @@
 [package]
 name = "nexus-serving"
-version = "0.13.11"
+version = "0.13.12"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -14,6 +14,7 @@ datom = ["dep:datom-codec", "dep:protos", "nexus/datom", "nexus-exchange/datom"]
 
 [dependencies]
 datom-codec = { git = "https://github.com/LiGoldragon/datom-codec", rev = "f95dddeecaddf1a2ce9314e653c68862cc575e4d", optional = true }
+libc = "0.2"
 # futures-channel, futures-util, mio and tokio carry the dependency edges the build base's
 # shared feature set attaches.
 futures-channel = { version = "0.3.34", default-features = false, features = ["sink"] }

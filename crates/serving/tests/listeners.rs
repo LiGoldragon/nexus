@@ -112,7 +112,10 @@ fn a_caller_is_served_on_both_sockets() {
     let accepted = listeners
         .accept_public(&Admitting)
         .expect("a caller is served on public");
-    assert_eq!(accepted.authority, Authority(i64::from(std::process::id())));
+    assert_eq!(
+        *accepted.authority(),
+        Authority(i64::from(std::process::id()))
+    );
 
     drop(listeners);
     std::fs::remove_dir_all(directory).expect("fixture cleanup");
@@ -178,9 +181,13 @@ fn a_second_process_of_the_same_user_is_served() {
     let accepted = listeners
         .accept_public(&Admitting)
         .expect("a second process is served on public");
-    assert_eq!(accepted.authority, Authority(i64::from(other.id())));
+    assert_eq!(*accepted.authority(), Authority(i64::from(other.id())));
     assert_eq!(
-        accepted.caller.expect("accepted credentials").process_id.0,
+        accepted
+            .caller()
+            .expect("accepted credentials")
+            .process_id
+            .0,
         i64::from(other.id())
     );
     assert_ne!(other.id(), std::process::id());

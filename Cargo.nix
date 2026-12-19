@@ -1110,7 +1110,7 @@ rec {
       };
       "nexus-serving" = rec {
         crateName = "nexus-serving";
-        version = "0.13.11";
+        version = "0.13.12";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/serving; };
         libName = "nexus_serving";
@@ -1131,6 +1131,10 @@ rec {
             packageId = "futures-util";
             usesDefaultFeatures = false;
             features = [ "std" "async-await-macro" "channel" "io" "sink" ];
+          }
+          {
+            name = "libc";
+            packageId = "libc";
           }
           {
             name = "mio";

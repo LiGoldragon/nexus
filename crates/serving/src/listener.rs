@@ -30,7 +30,13 @@ pub struct OwnedListener {
     identity: SocketIdentity,
 }
 
-pub trait SocketBinding: Sized {
+mod sealed {
+    pub trait Sealed {}
+
+    impl Sealed for super::OwnedListener {}
+}
+
+pub trait SocketBinding: sealed::Sealed + Sized {
     /// Binds at `path`, replacing a stale socket, never an answering one.
     fn bind(path: PathBuf) -> io::Result<Self>;
 

@@ -61,9 +61,12 @@ pub use asynchronous::{AsyncFrameReading, AsyncValueWriting};
 pub use bootstrap::{BootstrapSending, Bootstrapped, TranslatorBootstrapValue};
 pub use closing::{Closable, SubscriptionClosing};
 pub use emission::{EmissionLane, Emitting};
-pub use generated::{Bootstrap, BootstrapReply, Closing, Continuation};
+pub use generated::{
+    Bootstrap, BootstrapReply, Closing, Continuation, DepthLimit, NodeLimit, TextLimits,
+    TranslatorBootstrap,
+};
 pub use listener::{OwnedListener, SocketBinding};
-pub use listeners::{AcceptedPublic, Listeners, Listening, PeerAdmitting};
+pub use listeners::{AcceptedMeta, AcceptedPublic, Listeners, Listening, PeerAdmitting};
 pub use meta::{MetaAnswering, MetaConnection, MetaServing};
 pub use nexus::{MetaQuery, MetaResponse, Rejection, Unobserved};
 pub use nexus_exchange::SocketPaths;

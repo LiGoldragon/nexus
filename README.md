@@ -16,15 +16,17 @@ ontology shared by every long-running Nexus while component repositories own
 their domain configuration, signal contracts, Sema records, and effects.
 
 Compile the Nexus's initial Matrix to a Signal file before startup. The
-daemon reads the bootstrap with `Bootstrapped::<Bootstrap>::read`, then
-`read_matrix::<Component, Matrix>` restores its typed Matrix from
+daemon reads the bootstrap with `Bootstrapped::<Bootstrap>::read` and
+closes fd 0 after decoding: the startup duty keeps its own duplicate for
+the reply. Then `read_matrix::<Component, Matrix>` restores its typed Matrix from
 `<name>-matrix.signal` in the bootstrap place's state directory. If the
 archive cannot be restored, the child reports the refusal and ends without
 binding or replying. Otherwise `MatrixStartup::bind_listeners` binds both
 sockets without waiting for Configure, then writes one `NexusListening`
 Signal frame on the same connection. A failed bind sends no readiness
-reply. If the bootstrap input was a file or a pipe, the failure to reply
-is reported and the Nexus still starts. A setting absent in a restored
+reply; the child reports that it dropped the readiness duty untold. If the
+bootstrap input was a file or a pipe, the failed reply is reported as
+`ENOTSOCK` and the Nexus still starts. A setting absent in a restored
 Matrix does not postpone binding; an input that needs it is answered by
 the Nexus's own output.
 

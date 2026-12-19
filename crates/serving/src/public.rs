@@ -75,7 +75,13 @@ pub trait PublicServing: Clone + Send + Sync + 'static {
 /// One accepted public connection, under its accept-time authority.
 pub struct PublicConnection<Nexus>(PhantomData<fn() -> Nexus>);
 
-pub trait ConnectionServing {
+mod sealed {
+    pub trait Sealed {}
+
+    impl<Nexus> Sealed for super::PublicConnection<Nexus> {}
+}
+
+pub trait ConnectionServing: sealed::Sealed {
     type Nexus: PublicServing;
 
     /// Serves an accepted connection until its exchange ends, the peer closes
@@ -103,11 +109,7 @@ where
         nexus: Nexus,
         admission: UnixAdmission,
     ) {
-        let AcceptedPublic {
-            stream,
-            authority,
-            caller,
-        } = accepted;
+        let (stream, authority, caller) = accepted.into_parts();
         ExchangeConnection::<Nexus::Query, Nexus::Response>::serve(
             stream,
             admission,

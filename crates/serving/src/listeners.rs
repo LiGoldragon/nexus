@@ -46,12 +46,43 @@ impl<Component: Named> Listeners<Component> {
     }
 }
 
+/// A connection accepted from a Nexus's meta listener.
+pub struct AcceptedMeta(UnixStream);
+
+impl AcceptedMeta {
+    pub(crate) fn into_stream(self) -> UnixStream {
+        self.0
+    }
+}
+
 /// A public connection with its accept-time credentials and authority.
+///
+/// ```compile_fail,E0451
+/// use std::os::unix::net::UnixStream;
+/// use nexus_serving::AcceptedPublic;
+/// fn fabricate(stream: UnixStream) -> AcceptedPublic<()> {
+///     AcceptedPublic { stream, authority: (), caller: None }
+/// }
+/// ```
 pub struct AcceptedPublic<Authority> {
-    pub stream: UnixStream,
-    pub authority: Authority,
+    stream: UnixStream,
+    authority: Authority,
+    caller: Option<Caller>,
+}
+
+impl<Authority> AcceptedPublic<Authority> {
+    pub fn authority(&self) -> &Authority {
+        &self.authority
+    }
+
     /// The kernel's credential, including the user when it has no process ID.
-    pub caller: Option<Caller>,
+    pub fn caller(&self) -> Option<&Caller> {
+        self.caller.as_ref()
+    }
+
+    pub(crate) fn into_parts(self) -> (UnixStream, Authority, Option<Caller>) {
+        (self.stream, self.authority, self.caller)
+    }
 }
 
 /// The authority each caller on a Nexus's public socket is served under. The
@@ -67,12 +98,18 @@ pub trait PeerAdmitting {
     fn peer(&self, caller: Option<&Caller>) -> Self::Authority;
 }
 
-pub trait Listening: Sized {
+mod sealed {
+    pub trait Sealed {}
+
+    impl<Component> Sealed for super::Listeners<Component> {}
+}
+
+pub trait Listening: sealed::Sealed + Sized {
     type Component;
 
     /// Accepts the next meta connection, to be served on the runtime by
     /// `MetaConnection`; only a listener that cannot accept is an error.
-    fn accept_meta(&self) -> std::io::Result<UnixStream>;
+    fn accept_meta(&self) -> std::io::Result<AcceptedMeta>;
 
     /// Accepts the next public connection under the authority the Nexus
     /// gives its caller, even if the kernel cannot name the caller.
@@ -89,11 +126,11 @@ pub trait Listening: Sized {
 impl<Component: Named> Listening for Listeners<Component> {
     type Component = Component;
 
-    fn accept_meta(&self) -> std::io::Result<UnixStream> {
+    fn accept_meta(&self) -> std::io::Result<AcceptedMeta> {
         self.meta
             .listener()
             .accept_with_retry(self.admission.retry_delay())
-            .map(|(stream, _)| stream)
+            .map(|(stream, _)| AcceptedMeta(stream))
     }
 
     fn accept_public<Admitting: PeerAdmitting>(
@@ -212,10 +249,10 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            accepted.caller.as_ref().map(|caller| &caller.user_id),
+            accepted.caller().map(|caller| &caller.user_id),
             Some(&UserId(101))
         );
-        assert!(accepted.authority.is_none());
+        assert!(accepted.authority().is_none());
 
         let _client = UnixStream::connect(&listeners.paths().public).unwrap();
         let accepted = listeners
@@ -223,7 +260,7 @@ mod tests {
                 Err(TransportError::Io(io::Error::other("no credential")))
             })
             .unwrap();
-        assert!(accepted.caller.is_none());
-        assert!(accepted.authority.is_none());
+        assert!(accepted.caller().is_none());
+        assert!(accepted.authority().is_none());
     }
 }

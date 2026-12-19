@@ -11,7 +11,7 @@ use std::os::unix::net::UnixStream;
 use nexus_exchange::{ExchangeError, ValueRestoring};
 use signal::{FrameCapacity, FrameReading, FrameWriting, Restorable, Signal, Signalizable};
 
-use crate::generated::BootstrapReply;
+use crate::generated::{BootstrapReply, TranslatorBootstrap};
 
 fn bootstrap_capacity() -> FrameCapacity {
     FrameCapacity::from(signal::MAXIMUM_SIGNAL_BYTES)
@@ -56,7 +56,7 @@ where
     /// for the reply. The caller can close the original input after this.
     pub fn read(mut input: impl Read + AsFd) -> Result<Self, ExchangeError> {
         let value = input.read_frame(bootstrap_capacity())?.restored()?;
-        let reply = BootstrapReturn(input.as_fd().try_clone_to_owned());
+        let reply = BootstrapReturn(Some(input.as_fd().try_clone_to_owned()));
         Ok(Self { value, reply })
     }
 }
@@ -71,10 +71,22 @@ impl<Value> Bootstrapped<Value> {
     }
 }
 
-/// A startup value defined by the translator's serving library. The Nexus's
-/// own `Bootstrap` does not implement this trait: only its Listeners report
-/// Nexus readiness.
-pub trait TranslatorBootstrapValue {}
+mod sealed {
+    pub trait Sealed {}
+
+    impl Sealed for super::TranslatorBootstrap {}
+}
+
+/// Only the shared `TranslatorBootstrap` can acknowledge translator readiness.
+///
+/// ```compile_fail,E0277
+/// use nexus_serving::TranslatorBootstrapValue;
+/// struct UnsharedBootstrap;
+/// impl TranslatorBootstrapValue for UnsharedBootstrap {}
+/// ```
+pub trait TranslatorBootstrapValue: sealed::Sealed {}
+
+impl TranslatorBootstrapValue for TranslatorBootstrap {}
 
 impl<Value: TranslatorBootstrapValue> Bootstrapped<Value> {
     /// Tells the launcher after both translator listeners are bound and the
@@ -92,13 +104,13 @@ pub trait BootstrapSending {
 
 impl BootstrapSending for UnixStream {
     fn send_bootstrap(&mut self, value: &impl Signalizable) -> Result<(), ExchangeError> {
-        write_startup_frame(self, value)?;
+        write_bootstrap_frame(self, value)?;
         self.shutdown(Shutdown::Write)?;
         Ok(())
     }
 }
 
-fn write_startup_frame(
+fn write_bootstrap_frame(
     output: &mut impl Write,
     value: &impl Signalizable,
 ) -> Result<(), ExchangeError> {
@@ -110,29 +122,49 @@ fn write_startup_frame(
 }
 
 /// A local duplicate of the input, or the reason it could not be kept.
-pub(crate) struct BootstrapReturn(io::Result<OwnedFd>);
+/// Once a reply is attempted the duty is spent, even if sending fails.
+pub(crate) struct BootstrapReturn(Option<io::Result<OwnedFd>>);
 
 impl BootstrapReturn {
     pub(crate) fn nexus_listening(self) {
         self.report(BootstrapReply::NexusListening);
     }
 
-    fn report(self, reply: BootstrapReply) {
-        if let Err(error) = self.send(&reply) {
-            eprintln!("{:?}", (BootstrapDiagnostic::ReplyNotSent, reply, error));
+    fn report(mut self, reply: BootstrapReply) {
+        if let Some(channel) = self.0.take()
+            && let Err(error) = Self::send(channel, &reply)
+        {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "{:?}",
+                (BootstrapDiagnostic::ReplyNotSent, reply, error)
+            );
         }
     }
 
-    fn send(self, reply: &BootstrapReply) -> Result<(), ExchangeError> {
-        let input = File::from(self.0?);
+    fn send(channel: io::Result<OwnedFd>, reply: &BootstrapReply) -> Result<(), ExchangeError> {
+        let input = File::from(channel?);
         if !input.metadata()?.file_type().is_socket() {
-            return Err(io::Error::from(io::ErrorKind::NotConnected).into());
+            return Err(io::Error::from_raw_os_error(libc::ENOTSOCK).into());
         }
-        write_startup_frame(&mut UnixStream::from(OwnedFd::from(input)), reply)
+        write_bootstrap_frame(&mut UnixStream::from(OwnedFd::from(input)), reply)
+    }
+}
+
+impl Drop for BootstrapReturn {
+    fn drop(&mut self) {
+        if self.0.is_some() {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "{:?}",
+                BootstrapDiagnostic::ReplyDropped
+            );
+        }
     }
 }
 
 #[derive(Debug)]
 enum BootstrapDiagnostic {
     ReplyNotSent,
+    ReplyDropped,
 }

@@ -4,6 +4,10 @@ Library
 [ Closing.[ Finished Withdrawn Abandoned ]             ; types
   Continuation.[ Going Ended ]
   Bootstrap.{ Place Admission }                       ; the frame a Nexus starts with
+  NodeLimit.Integer
+  DepthLimit.Integer
+  TextLimits.{ NodeLimit DepthLimit }
+  TranslatorBootstrap.{ Place Admission TextLimits }   ; the frame a translator starts with
   BootstrapReply.[ NexusListening TranslatorAcknowledged ] ] ; one reply on the bootstrap channel
 []                                                     ; traits
 []                                                     ; associations

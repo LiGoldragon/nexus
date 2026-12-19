@@ -5,6 +5,9 @@
 //! another, a second query on one connection ends it faulted, and closing a
 //! connection abandons its subscription.
 
+mod support;
+
+use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,8 +18,8 @@ use nexus_exchange::{
 };
 use nexus_querying::{ExchangeFollowing, Patience, Querying, QueryingConnection};
 use nexus_serving::{
-    AcceptedPublic, ConnectionServing, EmissionLane, MetaAnswering, MetaConnection, MetaServing,
-    PublicConnection, PublicServing, Reply, SubscriptionClosing,
+    ConnectionServing, EmissionLane, Listening, MetaAnswering, MetaConnection, MetaServing,
+    PeerAdmitting, PublicConnection, PublicServing, Reply, SubscriptionClosing,
 };
 use signal::{
     Conclusion, ContractDigest, Contracted, Delivery, ExchangeFault, FrameCapacity, FrameReading,
@@ -68,6 +71,12 @@ impl Named for Counter {
 
 #[derive(Clone)]
 struct CounterNexus;
+
+impl PeerAdmitting for CounterNexus {
+    type Authority = ();
+
+    fn peer(&self, _caller: Option<&shared_translator::Caller>) {}
+}
 
 /// A Nexus's meta side: its one setting, and the subscriptions following it.
 #[derive(Default)]
@@ -236,7 +245,9 @@ fn meta_stream(
     runtime: &tokio::runtime::Runtime,
     nexus: &Arc<SettingNexus>,
 ) -> std::os::unix::net::UnixStream {
-    let (server, client) = std::os::unix::net::UnixStream::pair().expect("pair");
+    let bound = support::Bound::<Counter>::new();
+    let client = UnixStream::connect(&bound.listeners.paths().meta).unwrap();
+    let server = bound.listeners.accept_meta().unwrap();
     runtime.spawn(MetaConnection::<SettingNexus>::serve(
         server,
         Arc::clone(nexus),
@@ -280,13 +291,11 @@ fn the_meta_socket_does_not_accept_the_bare_contract_greeting() {
 /// A connection to the public socket of a counter Nexus, served on
 /// `runtime`, greeted.
 fn public(runtime: &tokio::runtime::Runtime) -> QueryingConnection<Query, Response> {
-    let (server, client) = std::os::unix::net::UnixStream::pair().expect("pair");
+    let bound = support::Bound::<Counter>::new();
+    let client = UnixStream::connect(&bound.listeners.paths().public).unwrap();
+    let accepted = bound.listeners.accept_public(&CounterNexus).unwrap();
     runtime.spawn(PublicConnection::<CounterNexus>::serve(
-        AcceptedPublic {
-            stream: server,
-            authority: (),
-            caller: None,
-        },
+        accepted,
         CounterNexus,
         admission(),
     ));
@@ -381,13 +390,13 @@ fn the_public_socket_answers_once_or_with_every_frame_then_ends_the_exchange() {
 }
 
 #[test]
-fn a_nexus_answers_an_unnamed_caller_with_its_own_refusal() {
+fn a_public_exchange_carries_the_callers_kernel_credentials() {
     let runtime = runtime();
     let mut querying = public(&runtime);
     querying.open(Query::Set(8)).expect("query");
     assert_eq!(
         answer(querying.delivery().expect("delivery")),
-        Response::UnknownPeer
+        Response::Counted(9)
     );
     ended(&mut querying);
 }

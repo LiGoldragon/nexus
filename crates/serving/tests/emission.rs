@@ -1,6 +1,8 @@
 //! An emission ends in the outcome the translator answers with, or
 //! unobserved: unsubmitted, rejected before the call, or unanswered.
 
+mod support;
+
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
@@ -11,8 +13,8 @@ use nexus_exchange::lane::{Frame, Kind, Lane, LaneReading, LaneWriting};
 use nexus_exchange::{ComponentName, ComponentTitle, Named, UnixAdmission};
 use nexus_querying::{Patience, Querying, QueryingConnection};
 use nexus_serving::{
-    EmissionLane, Emitting, MetaAnswering, MetaConnection, MetaServing, Rejection, Reply,
-    Unobserved,
+    EmissionLane, Emitting, Listening, MetaAnswering, MetaConnection, MetaServing, Rejection,
+    Reply, Unobserved,
 };
 use signal::{
     ByteViewable, ContractDigest, Contracted, Delivery, FrameCapacity, Handshake, Signalizable,
@@ -103,7 +105,9 @@ impl Probe {
     }
 
     fn listening(&self) -> (Readiness, tokio::task::JoinHandle<()>) {
-        let (server, client) = UnixStream::pair().expect("connections");
+        let bound = support::Bound::<Meta>::new();
+        let client = UnixStream::connect(&bound.listeners.paths().meta).unwrap();
+        let server = bound.listeners.accept_meta().unwrap();
         let serving = self.runtime.spawn(MetaConnection::<Meta>::serve(
             server,
             Arc::new(Meta),

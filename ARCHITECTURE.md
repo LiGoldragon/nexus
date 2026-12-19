@@ -155,12 +155,14 @@ consumer is a crate of its own:
   `Bootstrap` is the one frame a Nexus starts with, written by the pair
   launcher: its `Place` and its `Admission`. It has no ancillary descriptor
   or readiness mark. `Bootstrapped::read` reads the frame and retains a local
-  duplicate of the input for the reply. The Nexus's initial Matrix is
+  duplicate of the input for the reply; the child closes fd 0 after decoding.
+  The Nexus's initial Matrix is
   compiled before startup, outside the daemon. `Bootstrapped::read_matrix`
   uses the component name and the bootstrap place to restore it once
   through `MatrixKeeper`: check the digest, restore the value, and require
   nothing after it. If the archive is refused, the child reports why and
-  ends, leaving the file as it was, with nothing bound or told.
+  ends, leaving the file as it was, without binding or replying. The same obligation reports if it is
+  dropped without attempting the reply.
   A setting absent in a restored Matrix does not postpone binding; an
   input that needs it is answered by the Nexus's own output.
   `MatrixStartup::bind_listeners` returns the listeners, the restored
@@ -168,7 +170,7 @@ consumer is a crate of its own:
   writes one `BootstrapReply::NexusListening` Signal frame on the bootstrap
   connection only after both binds succeed. If the public bind fails, the
   meta listener is dropped. A file or pipe is not a reply destination; the
-  failed reply is reported without stopping startup.
+  failed reply is reported as `ENOTSOCK` without stopping startup.
   The translator replies with `TranslatorAcknowledged` after its two
   listeners bind and its Listening is acknowledged. The Admission and both
   replies are outside every Nexus's public and meta contracts.

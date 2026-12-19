@@ -3,7 +3,6 @@
 
 use std::future::Future;
 use std::marker::PhantomData;
-use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use nexus::{Acknowledged, MetaQuery, MetaResponse};
@@ -12,6 +11,7 @@ use signal::{Contracted, Delivery, Dispatch, Restorable, Signal, Signalizable};
 
 use crate::emission::EmissionLane;
 use crate::exchange::ExchangeConnection;
+use crate::listeners::AcceptedMeta;
 use crate::public::Reply;
 
 /// The bodies a Nexus writes for its own meta Signal. Readiness is answered
@@ -33,11 +33,17 @@ pub trait MetaAnswering: Send + Sync + 'static {
 /// One accepted connection to the meta socket.
 pub struct MetaConnection<Answering>(PhantomData<fn() -> Answering>);
 
-pub trait MetaServing {
+mod sealed {
+    pub trait Sealed {}
+
+    impl<Answering> Sealed for super::MetaConnection<Answering> {}
+}
+
+pub trait MetaServing: sealed::Sealed {
     type Answering: MetaAnswering;
 
     fn serve(
-        stream: UnixStream,
+        accepted: AcceptedMeta,
         answering: Arc<Self::Answering>,
         admission: UnixAdmission,
         emissions: Arc<EmissionLane>,
@@ -58,13 +64,13 @@ where
     type Answering = Answering;
 
     async fn serve(
-        stream: UnixStream,
+        accepted: AcceptedMeta,
         answering: Arc<Answering>,
         admission: UnixAdmission,
         emissions: Arc<EmissionLane>,
     ) {
         ExchangeConnection::<WireQuery<Answering>, WireResponse<Answering>>::serve(
-            stream,
+            accepted.into_stream(),
             admission,
             Answering::Component::title().0,
             move |connection, query| async move {
