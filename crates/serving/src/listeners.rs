@@ -9,6 +9,7 @@ use nexus_exchange::{AdmissionAccess, Named, RetryingAccept, SocketPaths, UnixAd
 use shared_translator::Caller;
 use shared_translator::placement::Place;
 
+use crate::bootstrap::BootstrapReply;
 use crate::listener::{OwnedListener, SocketBinding};
 use crate::reach::RuntimeDirectory;
 
@@ -51,7 +52,8 @@ pub trait Listening: Sized {
     fn stage_public(&self) -> std::io::Result<OwnedListener>;
 
     /// Hands the bound public socket to whoever waits to accept on it.
-    fn publish_public(&self, listener: OwnedListener);
+    /// The returned event can be reported to the launcher: both sockets listen.
+    fn publish_public(&self, listener: OwnedListener) -> BootstrapReply;
 
     /// Accepts the next meta connection, to be served on the runtime by
     /// `MetaConnection`; only a listener that cannot accept is an error.
@@ -90,13 +92,14 @@ impl<Component: Named> Listening for Listeners<Component> {
         OwnedListener::bind(self.paths.public.clone())
     }
 
-    fn publish_public(&self, listener: OwnedListener) {
+    fn publish_public(&self, listener: OwnedListener) -> BootstrapReply {
         let mut public = self
             .public
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *public = Some(listener);
         self.public_ready.notify_all();
+        BootstrapReply::Listening
     }
 
     fn accept_meta(&self) -> std::io::Result<UnixStream> {

@@ -2,9 +2,14 @@
 //! whole, in the bytes the Nexus read before the frame was shared.
 
 use nexus_exchange::{Admission, FrameDeadline, RetryDelay};
-use nexus_serving::{Bootstrap, BootstrapReading};
+use nexus_serving::{
+    Bootstrap, BootstrapReading, BootstrapReply, BootstrapReturn, BootstrapReturning,
+};
 use shared_translator::placement::{Place, PlaceName, Runtime, State};
 use signal::{ByteViewable, FrameCapacity, FrameWriting, Signalizable};
+use std::io::Read;
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 
 fn bootstrap() -> Bootstrap {
     Bootstrap {
@@ -34,6 +39,32 @@ fn a_bootstrap_frame_is_read_back_whole() {
         bootstrap()
     );
     assert!(Bootstrap::read_bootstrap(&mut &frame[..frame.len() - 1]).is_err());
+}
+
+#[test]
+fn a_child_reports_listening_on_the_bootstrap_channel_after_input_closes() {
+    let (mut launcher, member) = UnixStream::pair().unwrap();
+    launcher
+        .write_frame(
+            &bootstrap().signalize().unwrap(),
+            FrameCapacity::from(signal::MAXIMUM_SIGNAL_BYTES),
+        )
+        .unwrap();
+    launcher.shutdown(Shutdown::Write).unwrap();
+    let reply = BootstrapReturn::from_bootstrap_channel(&member)
+        .unwrap()
+        .unwrap();
+    assert_eq!(Bootstrap::read_bootstrap(member).unwrap(), bootstrap());
+    reply.report(BootstrapReply::Listening).unwrap();
+
+    let mut message = Vec::new();
+    launcher.read_to_end(&mut message).unwrap();
+    assert_eq!(message.len(), 1);
+    assert_eq!(
+        BootstrapReply::try_from(message[0]).unwrap(),
+        BootstrapReply::Listening
+    );
+    assert!(BootstrapReply::try_from(message[0].wrapping_add(1)).is_err());
 }
 
 /// The bootstrap as a Nexus declared it for itself before it was shared: a

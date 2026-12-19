@@ -48,7 +48,7 @@ mod public;
 mod reach;
 
 pub use asynchronous::{AsyncFrameReading, AsyncValueWriting};
-pub use bootstrap::BootstrapReading;
+pub use bootstrap::{BootstrapReading, BootstrapReply, BootstrapReturn, BootstrapReturning};
 pub use closing::{Closable, SubscriptionClosing};
 pub use emission::{EmissionLane, Emitting};
 pub use generated::{Bootstrap, Closing, Continuation};
