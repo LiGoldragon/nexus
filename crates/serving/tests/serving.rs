@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_channel::mpsc::{UnboundedSender, unbounded};
-use nexus::{Acknowledged, Acknowledging, Listening, ListeningQuery};
+use nexus::{MetaQuery, MetaResponse};
 use nexus_exchange::{
     ComponentName, ComponentTitle, ExchangeError, Named, UnixAdmission, ValueWriting,
 };
@@ -28,7 +28,6 @@ enum Query {
     Count(u32),
     Follow,
     Set(u32),
-    Listening(Listening),
 }
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq)]
@@ -36,27 +35,6 @@ enum Response {
     Counted(u32),
     Followed(signal::Frame<u32, u32>),
     UnknownPeer,
-    Acknowledged(Acknowledged),
-}
-
-impl ListeningQuery for Query {
-    fn listening(listening: Listening) -> Self {
-        Self::Listening(listening)
-    }
-
-    fn is_listening(&self) -> bool {
-        matches!(self, Self::Listening(_))
-    }
-}
-
-impl Acknowledging for Response {
-    fn acknowledged(acknowledged: Acknowledged) -> Self {
-        Self::Acknowledged(acknowledged)
-    }
-
-    fn is_acknowledged(&self) -> bool {
-        matches!(self, Self::Acknowledged(_))
-    }
 }
 
 impl Contracted for Query {
@@ -65,8 +43,15 @@ impl Contracted for Query {
             .contract_digest;
 }
 
+impl Contracted for Response {
+    const CONTRACT_DIGEST: ContractDigest =
+        Handshake::of_source("Signal [] [] [ Counted.Integer Followed UnknownPeer ] []")
+            .contract_digest;
+}
+
 impl Greeting for Query {
-    const GREETING: ContractDigest = <Query as Contracted>::CONTRACT_DIGEST;
+    const GREETING: ContractDigest =
+        Handshake::composed(Query::CONTRACT_DIGEST, &[Response::CONTRACT_DIGEST]);
 }
 
 struct Counter;
@@ -104,7 +89,6 @@ impl MetaAnswering for SettingNexus {
 
     fn answer(&self, input: Query) -> Reply<Response, u32, u32> {
         match input {
-            Query::Listening(_) => panic!("readiness is answered by the library"),
             Query::Count(count) => Reply::Once(Response::Counted(count * 2)),
             Query::Follow => {
                 let setting = self.setting.lock().expect("setting");
@@ -186,7 +170,6 @@ impl PublicServing for CounterNexus {
         _configuration: Arc<()>,
     ) -> Reply<Response, u32, u32> {
         match input {
-            Query::Listening(_) => Reply::Once(Response::UnknownPeer),
             Query::Set(_) if grant.is_none() => Reply::Once(Response::UnknownPeer),
             Query::Count(count) | Query::Set(count) => Reply::Once(Response::Counted(count + 1)),
             Query::Follow => {
@@ -224,7 +207,7 @@ fn greeted(stream: std::os::unix::net::UnixStream) -> QueryingConnection<Query, 
 
 /// The next delivery ends the exchange as `conclusion` says, and the
 /// connection closes with it.
-fn concluded(querying: &mut QueryingConnection<Query, Response>, conclusion: Conclusion) {
+fn concluded(querying: &mut impl Querying<Response: std::fmt::Debug>, conclusion: Conclusion) {
     match querying.delivery().expect("end") {
         Some(Delivery::End(ending)) => assert_eq!(ending, conclusion),
         other => panic!("the exchange ends, got {other:?}"),
@@ -236,7 +219,7 @@ fn concluded(querying: &mut QueryingConnection<Query, Response>, conclusion: Con
 }
 
 /// The next delivery ends the exchange Completed, and the connection closes.
-fn ended(querying: &mut QueryingConnection<Query, Response>) {
+fn ended(querying: &mut impl Querying<Response: std::fmt::Debug>) {
     concluded(querying, Conclusion::Completed);
 }
 
@@ -247,11 +230,12 @@ fn answer(delivery: Option<Delivery<Response>>) -> Response {
     }
 }
 
-/// A connection to the meta socket of `nexus`, served on `runtime`, greeted.
-fn meta(
+type MetaExchange = QueryingConnection<MetaQuery<Query, Response>, MetaResponse<Response>>;
+
+fn meta_stream(
     runtime: &tokio::runtime::Runtime,
     nexus: &Arc<SettingNexus>,
-) -> QueryingConnection<Query, Response> {
+) -> std::os::unix::net::UnixStream {
     let (server, client) = std::os::unix::net::UnixStream::pair().expect("pair");
     runtime.spawn(MetaConnection::<SettingNexus>::serve(
         server,
@@ -259,7 +243,38 @@ fn meta(
         admission(),
         Arc::new(EmissionLane::new("unused.sock".into(), admission(), |_| {})),
     ));
-    greeted(client)
+    client
+}
+
+fn meta(runtime: &tokio::runtime::Runtime, nexus: &Arc<SettingNexus>) -> MetaExchange {
+    MetaExchange::greeted(
+        meta_stream(runtime, nexus),
+        Patience::Progress(Duration::from_millis(500)),
+        FrameCapacity::default(),
+    )
+    .expect("meta greeted")
+}
+
+fn meta_answer(delivery: Option<Delivery<MetaResponse<Response>>>) -> Response {
+    match delivery {
+        Some(Delivery::Answer(MetaResponse::Output(output))) => output,
+        other => panic!("a meta output was delivered, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_meta_socket_does_not_accept_the_bare_contract_greeting() {
+    let runtime = runtime();
+    let result = QueryingConnection::<Query, Response>::greeted(
+        meta_stream(&runtime, &Arc::new(SettingNexus::default())),
+        Patience::Progress(Duration::from_millis(500)),
+        FrameCapacity::default(),
+    );
+    assert!(matches!(
+        result,
+        Err(ExchangeError::GreetingRefused(HandshakeReceipt::ContractMismatch(digest)))
+            if digest == <MetaQuery<Query, Response>>::GREETING
+    ));
 }
 
 /// A connection to the public socket of a counter Nexus, served on
@@ -290,18 +305,25 @@ fn the_meta_socket_answers_a_query_once_then_ends_it_and_the_connection() {
     let runtime = runtime();
     let nexus = Arc::new(SettingNexus::default());
     let mut querying = meta(&runtime, &nexus);
-    querying.open(Query::Count(4)).expect("open");
+    querying
+        .open(MetaQuery::Input(Query::Count(4)))
+        .expect("open");
     assert_eq!(
-        answer(querying.delivery().expect("delivery")),
+        meta_answer(querying.delivery().expect("delivery")),
         Response::Counted(8)
     );
     ended(&mut querying);
     let mut again = meta(&runtime, &nexus);
-    again.open(Query::Count(1)).expect("open again");
+    again
+        .open(MetaQuery::Input(Query::Count(1)))
+        .expect("open again");
     let mut answers = Vec::new();
     again
         .follow(|response| {
-            answers.push(response);
+            let MetaResponse::Output(output) = response else {
+                panic!("expected an output");
+            };
+            answers.push(output);
             Ok::<_, ExchangeError>(())
         })
         .expect("followed to its end");
@@ -313,20 +335,22 @@ fn a_meta_subscription_carries_each_change_made_on_another_connection_until_it_e
     let runtime = runtime();
     let nexus = Arc::new(SettingNexus::default());
     let mut following = meta(&runtime, &nexus);
-    following.open(Query::Follow).expect("follow");
+    following
+        .open(MetaQuery::Input(Query::Follow))
+        .expect("follow");
     assert_eq!(
-        answer(following.delivery().expect("opened")),
+        meta_answer(following.delivery().expect("opened")),
         Response::Followed(signal::Frame::Opened(0))
     );
     let mut setting = meta(&runtime, &nexus);
-    setting.open(Query::Set(7)).expect("set");
+    setting.open(MetaQuery::Input(Query::Set(7))).expect("set");
     assert_eq!(
-        answer(setting.delivery().expect("set answered")),
+        meta_answer(setting.delivery().expect("set answered")),
         Response::Counted(7)
     );
     ended(&mut setting);
     assert_eq!(
-        answer(following.delivery().expect("changed")),
+        meta_answer(following.delivery().expect("changed")),
         Response::Followed(signal::Frame::Changed(7))
     );
     nexus.finish();
@@ -375,12 +399,16 @@ fn a_second_query_on_one_connection_ends_its_exchange_faulted() {
     let runtime = runtime();
     let nexus = Arc::new(SettingNexus::default());
     let mut following = meta(&runtime, &nexus);
-    following.open(Query::Follow).expect("follow");
+    following
+        .open(MetaQuery::Input(Query::Follow))
+        .expect("follow");
     assert_eq!(
-        answer(following.delivery().expect("opened")),
+        meta_answer(following.delivery().expect("opened")),
         Response::Followed(signal::Frame::Opened(0))
     );
-    following.open(Query::Count(1)).expect("a second query");
+    following
+        .open(MetaQuery::Input(Query::Count(1)))
+        .expect("a second query");
     concluded(
         &mut following,
         Conclusion::Faulted(ExchangeFault::QueryRepeated),
@@ -394,9 +422,11 @@ fn closing_the_connection_abandons_its_subscription() {
     let runtime = runtime();
     let nexus = Arc::new(SettingNexus::default());
     let mut following = meta(&runtime, &nexus);
-    following.open(Query::Follow).expect("follow");
+    following
+        .open(MetaQuery::Input(Query::Follow))
+        .expect("follow");
     assert_eq!(
-        answer(following.delivery().expect("opened")),
+        meta_answer(following.delivery().expect("opened")),
         Response::Followed(signal::Frame::Opened(0))
     );
     assert_eq!(nexus.followed(), 1);

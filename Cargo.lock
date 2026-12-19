@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "nexus"
-version = "0.19.3"
+version = "0.19.4"
 dependencies = [
  "datom-codec",
  "ethos-zero",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-serving"
-version = "0.13.7"
+version = "0.13.8"
 dependencies = [
  "datom-codec",
  "futures-channel",
@@ -341,6 +341,7 @@ dependencies = [
  "rkyv",
  "rustix",
  "signal",
+ "tempfile",
  "tokio",
  "translator",
 ]

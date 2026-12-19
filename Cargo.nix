@@ -973,7 +973,7 @@ rec {
       };
       "nexus" = rec {
         crateName = "nexus";
-        version = "0.19.3";
+        version = "0.19.4";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/nexus; };
         dependencies = [
@@ -1110,7 +1110,7 @@ rec {
       };
       "nexus-serving" = rec {
         crateName = "nexus-serving";
-        version = "0.13.7";
+        version = "0.13.8";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/serving; };
         libName = "nexus_serving";
@@ -1189,6 +1189,10 @@ rec {
             name = "nix";
             packageId = "nix";
             features = [ "signal" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
           {
             name = "tokio";

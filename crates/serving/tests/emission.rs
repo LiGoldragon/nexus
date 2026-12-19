@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use nexus::{Acknowledged, Acknowledging, Listening, ListeningQuery};
+use nexus::{Acknowledged, MetaQuery, MetaResponse};
 use nexus_exchange::lane::{Frame, Kind, Lane, LaneReading, LaneWriting};
 use nexus_exchange::{ComponentName, ComponentTitle, Named, UnixAdmission};
 use nexus_querying::{Patience, Querying, QueryingConnection};
@@ -15,7 +15,7 @@ use nexus_serving::{
     Unobserved,
 };
 use signal::{
-    ByteViewable, ContractDigest, Delivery, FrameCapacity, Greeting, Handshake, Signalizable,
+    ByteViewable, ContractDigest, Contracted, Delivery, FrameCapacity, Handshake, Signalizable,
 };
 
 const LIMIT: usize = signal::MAXIMUM_SIGNAL_BYTES;
@@ -32,36 +32,19 @@ enum Outcome {
 }
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-struct MetaQuery(Listening);
+struct Inspect;
 
-impl ListeningQuery for MetaQuery {
-    fn listening(listening: Listening) -> Self {
-        Self(listening)
-    }
-
-    fn is_listening(&self) -> bool {
-        true
-    }
-}
-
-impl Greeting for MetaQuery {
-    const GREETING: ContractDigest = Handshake::of_source(
-        "Signal [ :nexus:[ Listening Acknowledged ] ] [ Listening ] [ Acknowledged ]",
-    )
-    .contract_digest;
+impl Contracted for Inspect {
+    const CONTRACT_DIGEST: ContractDigest =
+        Handshake::of_source("Library [] [ Inspect.{} ]").contract_digest;
 }
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-struct MetaResponse(Acknowledged);
+struct Inspected;
 
-impl Acknowledging for MetaResponse {
-    fn acknowledged(acknowledged: Acknowledged) -> Self {
-        Self(acknowledged)
-    }
-
-    fn is_acknowledged(&self) -> bool {
-        true
-    }
+impl Contracted for Inspected {
+    const CONTRACT_DIGEST: ContractDigest =
+        Handshake::of_source("Library [] [ Inspected.{} ]").contract_digest;
 }
 
 struct Meta;
@@ -78,21 +61,21 @@ impl Named for Meta {
 
 impl MetaAnswering for Meta {
     type Component = Self;
-    type Query = MetaQuery;
-    type Response = MetaResponse;
+    type Query = Inspect;
+    type Response = Inspected;
     type State = ();
     type Change = ();
 
-    fn answer(&self, _: MetaQuery) -> Reply<MetaResponse, (), ()> {
-        panic!("the library answers Listening")
+    fn answer(&self, _: Inspect) -> Reply<Inspected, (), ()> {
+        Reply::Once(Inspected)
     }
 
-    fn subscribed(_: signal::Frame<(), ()>) -> MetaResponse {
-        panic!("the fixture has no subscriptions")
+    fn subscribed(_: signal::Frame<(), ()>) -> Inspected {
+        Inspected
     }
 }
 
-type Readiness = QueryingConnection<MetaQuery, MetaResponse>;
+type Readiness = QueryingConnection<MetaQuery<Inspect, Inspected>, MetaResponse<Inspected>>;
 
 struct Probe {
     lane: Arc<EmissionLane>,
@@ -133,10 +116,12 @@ impl Probe {
             FrameCapacity::default(),
         )
         .expect("greeting");
-        control.open(MetaQuery(Listening {})).expect("Listening");
+        control.open(MetaQuery::listening()).expect("Listening");
         assert!(matches!(
             control.delivery().expect("answer"),
-            Some(Delivery::Answer(MetaResponse(Acknowledged {}))),
+            Some(Delivery::Answer(MetaResponse::Acknowledged(
+                Acknowledged {}
+            ))),
         ));
         self.started
             .recv_timeout(Duration::from_secs(2))

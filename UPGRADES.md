@@ -1,5 +1,15 @@
 # Upgrades
 
+## nexus 0.19.4 and serving 0.13.8 — the shared meta wire
+
+Remove `Listening` and `Acknowledged` from the Nexus's own meta Signal, and
+drop the two former readiness traits. The library wraps the meta input and
+output in `MetaQuery<Input, Output>` and `MetaResponse<Output>`; only that
+contract is greeted on the meta socket. Update direct meta clients and the
+paired translator together. Public replies have no readiness branch, and
+public accepts retain the user when the kernel has no matchable process.
+Neither the bootstrap frame nor the Matrix format changes.
+
 ## serving 0.13.7 — paired startup
 
 Use `Bootstrapped::<Bootstrap>::read` and `bind_listeners` for a paired

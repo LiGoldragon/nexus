@@ -41,6 +41,7 @@ mod asynchronous;
 mod bootstrap;
 mod closing;
 mod emission;
+mod exchange;
 #[rustfmt::skip]
 #[path = "generated/serving.rs"]
 mod generated;
@@ -58,7 +59,7 @@ pub use generated::{Bootstrap, BootstrapReply, Closing, Continuation};
 pub use listener::{OwnedListener, SocketBinding};
 pub use listeners::{AcceptedPublic, Listeners, Listening, PeerAdmitting};
 pub use meta::{MetaAnswering, MetaConnection, MetaServing};
-pub use nexus::{Rejection, Unobserved};
+pub use nexus::{MetaQuery, MetaResponse, Rejection, Unobserved};
 pub use nexus_exchange::SocketPaths;
 pub use public::{ConnectionServing, PublicConnection, PublicServing, Reply};
 pub use reach::{RUNTIME_DIRECTORY_MODE, RuntimeDirectory};

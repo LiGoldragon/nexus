@@ -5,7 +5,7 @@ use std::io;
 use std::os::unix::net::UnixStream;
 use std::sync::{Condvar, Mutex};
 
-use nexus_exchange::lane::PeerCalling;
+use nexus_exchange::lane::{PeerCalling, TransportError};
 use nexus_exchange::{AdmissionAccess, Named, RetryingAccept, SocketPaths, UnixAdmission};
 use shared_translator::Caller;
 use shared_translator::placement::Place;
@@ -63,6 +63,7 @@ impl<Component: Named> Listeners<Component> {
 pub struct AcceptedPublic<Authority> {
     pub stream: UnixStream,
     pub authority: Authority,
+    /// The kernel's credential, including the user when it has no process ID.
     pub caller: Option<Caller>,
 }
 
@@ -74,7 +75,8 @@ pub trait PeerAdmitting {
 
     /// The authority of the caller, the connection's own kernel credentials:
     /// a peer the Nexus keeps from meta, matched by them, or its own user.
-    /// An unnamed caller matches no peer set on meta.
+    /// Credentials with no process ID are not offered for matching;
+    /// the accepted connection still carries any kernel user.
     fn peer(&self, caller: Option<&Caller>) -> Self::Authority;
 }
 
@@ -145,6 +147,24 @@ impl<Component: Named> Listening for Listeners<Component> {
         &self,
         admitting: &Admitting,
     ) -> std::io::Result<AcceptedPublic<Admitting::Authority>> {
+        self.accept_public_from(admitting, PeerCalling::peer_caller)
+    }
+
+    fn paths(&self) -> &SocketPaths<Component> {
+        &self.paths
+    }
+
+    fn admission(&self) -> UnixAdmission {
+        self.admission
+    }
+}
+
+impl<Component: Named> Listeners<Component> {
+    fn accept_public_from<Admitting: PeerAdmitting>(
+        &self,
+        admitting: &Admitting,
+        credentials: impl FnOnce(&UnixStream) -> Result<Caller, TransportError>,
+    ) -> io::Result<AcceptedPublic<Admitting::Authority>> {
         let mut public = self
             .public
             .lock()
@@ -161,9 +181,8 @@ impl<Component: Named> Listening for Listeners<Component> {
         let (stream, _) = listener
             .listener()
             .accept_with_retry(self.admission.retry_delay())?;
-        let caller = match stream.peer_caller() {
-            Ok(caller) if caller.process_id.0 > 0 => Some(caller),
-            Ok(_) => None,
+        let caller = match credentials(&stream) {
+            Ok(caller) => Some(caller),
             Err(error) => {
                 eprintln!(
                     "{} public peer lookup failed: {error}",
@@ -174,16 +193,78 @@ impl<Component: Named> Listening for Listeners<Component> {
         };
         Ok(AcceptedPublic {
             stream,
-            authority: admitting.peer(caller.as_ref()),
+            authority: admitting.peer(caller.as_ref().filter(|caller| caller.process_id.0 > 0)),
             caller,
         })
     }
+}
 
-    fn paths(&self) -> &SocketPaths<Component> {
-        &self.paths
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nexus_exchange::{ComponentName, ComponentTitle};
+    use shared_translator::placement::{PlaceName, Runtime, State};
+    use shared_translator::{ProcessId, UserId};
+    use std::time::Duration;
+
+    struct Source;
+
+    impl Named for Source {
+        fn name() -> ComponentName {
+            ComponentName("source".into())
+        }
+
+        fn title() -> ComponentTitle {
+            ComponentTitle("Source Nexus".into())
+        }
     }
 
-    fn admission(&self) -> UnixAdmission {
-        self.admission
+    struct Admission;
+
+    impl PeerAdmitting for Admission {
+        type Authority = Option<Caller>;
+
+        fn peer(&self, caller: Option<&Caller>) -> Self::Authority {
+            caller.cloned()
+        }
+    }
+
+    #[test]
+    fn accepts_without_a_matchable_process_and_keeps_the_kernel_user() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().to_str().unwrap();
+        let place = Place {
+            place_name: PlaceName("test".into()),
+            runtime: Runtime(path.into()),
+            state: State(path.into()),
+        };
+        let time = Duration::from_secs(1);
+        let listeners =
+            Listeners::<Source>::bind(&place, UnixAdmission::new(time, time).unwrap()).unwrap();
+        listeners.publish_public(listeners.stage_public().unwrap());
+
+        let _client = UnixStream::connect(&listeners.paths().public).unwrap();
+        let accepted = listeners
+            .accept_public_from(&Admission, |_| {
+                Ok(Caller {
+                    user_id: UserId(101),
+                    process_id: ProcessId(0),
+                })
+            })
+            .unwrap();
+        assert_eq!(
+            accepted.caller.as_ref().map(|caller| &caller.user_id),
+            Some(&UserId(101))
+        );
+        assert!(accepted.authority.is_none());
+
+        let _client = UnixStream::connect(&listeners.paths().public).unwrap();
+        let accepted = listeners
+            .accept_public_from(&Admission, |_| {
+                Err(TransportError::Io(io::Error::other("no credential")))
+            })
+            .unwrap();
+        assert!(accepted.caller.is_none());
+        assert!(accepted.authority.is_none());
     }
 }

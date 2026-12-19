@@ -1,65 +1,41 @@
-//! The meta socket's connections, served on the runtime as the public
-//! socket's are.
-//!
-//! A meta connection is a public connection that admits every peer and
-//! whose frame deadline is the bootstrap admission's: its one
-//! exchange on a task of its own, answered once or with every frame of a
-//! stream, and ended with `Delivery::End`. The bodies and the serving are hand-written:
-//! [`MetaAnswering::answer`] yields [`Reply`], generic over the Nexus's own
-//! types, which Ethos cannot name.
+//! The meta socket: the library's readiness exchange and the Nexus's own
+//! meta exchanges, under one wire contract.
 
 use std::future::Future;
 use std::marker::PhantomData;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
+use nexus::{Acknowledged, MetaQuery, MetaResponse};
 use nexus_exchange::{Named, UnixAdmission};
-use shared_translator::Caller;
-use signal::{Delivery, Dispatch, Greeting, Restorable, Signal, Signalizable};
+use signal::{Contracted, Delivery, Dispatch, Restorable, Signal, Signalizable};
 
-use nexus::{Acknowledged, Acknowledging, ListeningQuery};
-
-use crate::closing::SubscriptionClosing;
 use crate::emission::EmissionLane;
-use crate::listeners::AcceptedPublic;
-use crate::public::{ConnectionServing, PublicConnection, PublicServing, Reply};
+use crate::exchange::ExchangeConnection;
+use crate::public::Reply;
 
-/// The bodies a Nexus writes for its meta socket.
+/// The bodies a Nexus writes for its own meta Signal. Readiness is answered
+/// by the library and is not part of either type.
 pub trait MetaAnswering: Send + Sync + 'static {
     type Component: Named;
-    /// The query of every meta exchange, the call its contract declares.
-    type Query: Greeting + ListeningQuery + Send + 'static;
-    /// The response every answer on a meta exchange carries.
-    type Response: Acknowledging + Send + 'static;
-    /// The state a meta subscription opens with: the configuration, as a
-    /// Nexus answers a Subscribe of it.
+    type Query: Contracted + Send + 'static;
+    type Response: Contracted + Send + 'static;
     type State: Send + 'static;
-    /// One change to that state.
     type Change: Send + 'static;
 
     /// Answers one meta query, once or with a stream that carries each
-    /// change to the configuration until it finishes. It runs on the
-    /// runtime's blocking pool, so a slow Configure holds no other exchange
-    /// back.
+    /// change to the configuration. It runs on the blocking pool.
     fn answer(&self, query: Self::Query) -> Reply<Self::Response, Self::State, Self::Change>;
 
-    /// The response that carries one frame of a meta subscription's stream.
     fn subscribed(frame: signal::Frame<Self::State, Self::Change>) -> Self::Response;
 }
 
-/// One accepted meta connection, from any peer.
-pub struct MetaConnection<Answering> {
-    answering: PhantomData<fn() -> Answering>,
-}
+/// One accepted connection to the meta socket.
+pub struct MetaConnection<Answering>(PhantomData<fn() -> Answering>);
 
 pub trait MetaServing {
     type Answering: MetaAnswering;
 
-    /// Serves an accepted meta connection until its exchange ends, the
-    /// peer closes it or breaks the protocol, each frame once begun within
-    /// the admission's deadline and Signal's largest frame; after the greeting the connection
-    /// may be quiet before its query for as long as the peer likes, and
-    /// a subscription on it goes on answering until its stream finishes.
     fn serve(
         stream: UnixStream,
         answering: Arc<Self::Answering>,
@@ -68,101 +44,65 @@ pub trait MetaServing {
     ) -> impl Future<Output = ()> + Send + 'static;
 }
 
+type WireQuery<Answering> =
+    MetaQuery<<Answering as MetaAnswering>::Query, <Answering as MetaAnswering>::Response>;
+type WireResponse<Answering> = MetaResponse<<Answering as MetaAnswering>::Response>;
+
 impl<Answering> MetaServing for MetaConnection<Answering>
 where
     Answering: MetaAnswering,
-    Dispatch<Answering::Query>: rkyv::Archive,
-    Signal<Dispatch<Answering::Query>>: Restorable<Dispatch<Answering::Query>>,
-    Delivery<Answering::Response>: Signalizable,
+    Dispatch<WireQuery<Answering>>: rkyv::Archive,
+    Signal<Dispatch<WireQuery<Answering>>>: Restorable<Dispatch<WireQuery<Answering>>>,
+    Delivery<WireResponse<Answering>>: Signalizable,
 {
     type Answering = Answering;
 
-    fn serve(
+    async fn serve(
         stream: UnixStream,
         answering: Arc<Answering>,
         admission: UnixAdmission,
         emissions: Arc<EmissionLane>,
-    ) -> impl Future<Output = ()> + Send + 'static {
-        PublicConnection::<MetaSide<Answering>>::serve(
-            AcceptedPublic {
-                stream,
-                authority: (),
-                caller: None,
-            },
-            MetaSide {
-                answering,
-                emissions,
-            },
+    ) {
+        ExchangeConnection::<WireQuery<Answering>, WireResponse<Answering>>::serve(
+            stream,
             admission,
+            Answering::Component::title().0,
+            move |connection, query| async move {
+                match query {
+                    MetaQuery::Listening(_, _) => {
+                        let mut ended = connection.ended();
+                        if connection
+                            .deliver(Delivery::Answer(MetaResponse::Acknowledged(
+                                Acknowledged {},
+                            )))
+                            .await
+                            .is_ok()
+                        {
+                            emissions.acknowledged(ended.clone());
+                            let _ = ended.wait_for(|ended| *ended).await;
+                        }
+                    }
+                    MetaQuery::Input(input) => {
+                        match tokio::task::spawn_blocking(move || answering.answer(input)).await {
+                            Ok(Reply::Once(output)) => {
+                                connection.answer(MetaResponse::Output(output)).await;
+                            }
+                            Ok(Reply::Subscribed(stream)) => {
+                                connection
+                                    .follow(stream, |frame| {
+                                        MetaResponse::Output(Answering::subscribed(frame))
+                                    })
+                                    .await;
+                            }
+                            Err(error) => eprintln!(
+                                "{} meta attempt failed: {error}",
+                                Answering::Component::title().0
+                            ),
+                        }
+                    }
+                }
+            },
         )
-    }
-}
-
-/// A Nexus's meta bodies as the connection serving reads them: every peer
-/// is admitted for every exchange, and every subscription is carried until
-/// its stream finishes or the peer abandons it.
-struct MetaSide<Answering> {
-    answering: Arc<Answering>,
-    emissions: Arc<EmissionLane>,
-}
-
-impl<Answering> Clone for MetaSide<Answering> {
-    fn clone(&self) -> Self {
-        Self {
-            answering: Arc::clone(&self.answering),
-            emissions: Arc::clone(&self.emissions),
-        }
-    }
-}
-
-impl<Answering: MetaAnswering> PublicServing for MetaSide<Answering> {
-    type Component = Answering::Component;
-    type Query = Answering::Query;
-    type Response = Answering::Response;
-    type Output = Answering::Response;
-    type State = Answering::State;
-    type Change = Answering::Change;
-    type Configuration = ();
-    type Authority = ();
-    type Grant = ();
-    type Input = Answering::Query;
-
-    fn configuration(&self) -> Arc<()> {
-        Arc::new(())
-    }
-
-    fn admitted(
-        &self,
-        _authority: &(),
-        _caller: Option<&Caller>,
-        query: Self::Query,
-    ) -> ((), Self::Query) {
-        ((), query)
-    }
-
-    fn answer(
-        &self,
-        _grant: (),
-        input: Self::Query,
-        _configuration: Arc<()>,
-    ) -> Reply<Self::Response, Self::State, Self::Change> {
-        if input.is_listening() {
-            Reply::Listening(
-                Acknowledging::acknowledged(Acknowledged {}),
-                Arc::clone(&self.emissions),
-            )
-        } else {
-            self.answering.answer(input)
-        }
-    }
-
-    fn carried(&self, _grant: &(), _closing: &Arc<SubscriptionClosing>) {}
-
-    fn answered(output: Self::Response) -> Self::Response {
-        output
-    }
-
-    fn subscribed(frame: signal::Frame<Self::State, Self::Change>) -> Self::Response {
-        Answering::subscribed(frame)
+        .await;
     }
 }
