@@ -1020,7 +1020,7 @@ rec {
       };
       "nexus-exchange" = rec {
         crateName = "nexus-exchange";
-        version = "0.8.0";
+        version = "0.8.1";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/exchange; };
         libName = "nexus_exchange";
@@ -1047,6 +1047,13 @@ rec {
             usesDefaultFeatures = false;
           }
           {
+            name = "tokio";
+            packageId = "tokio";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "io-util" "time" ];
+          }
+          {
             name = "translator";
             packageId = "translator";
             rename = "shared-translator";
@@ -1061,13 +1068,14 @@ rec {
           }
         ];
         features = {
+          "asynchronous" = [ "dep:tokio" ];
           "datom" = [ "dep:datom-codec" "dep:protos" "signal/datom" "shared-translator/datom" ];
         };
-        resolvedDefaultFeatures = [ "datom" "default" ];
+        resolvedDefaultFeatures = [ "asynchronous" "datom" "default" ];
       };
       "nexus-querying" = rec {
         crateName = "nexus-querying";
-        version = "0.8.0";
+        version = "0.8.1";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/querying; };
         libName = "nexus_querying";
@@ -1088,11 +1096,14 @@ rec {
             usesDefaultFeatures = false;
           }
         ];
-
+        features = {
+          "asynchronous" = [ "nexus-exchange/asynchronous" ];
+        };
+        resolvedDefaultFeatures = [ "asynchronous" ];
       };
       "nexus-serving" = rec {
         crateName = "nexus-serving";
-        version = "0.9.0";
+        version = "0.9.1";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/serving; };
         libName = "nexus_serving";
@@ -1126,6 +1137,7 @@ rec {
           {
             name = "nexus-exchange";
             packageId = "nexus-exchange";
+            features = [ "asynchronous" ];
           }
           {
             name = "protos";
@@ -1161,6 +1173,7 @@ rec {
           {
             name = "nexus-querying";
             packageId = "nexus-querying";
+            features = [ "asynchronous" ];
           }
           {
             name = "tokio";

@@ -5,16 +5,17 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use nexus_exchange::lane::PeerCalling;
-use nexus_exchange::{ExchangeError, Named, ValueRestoring};
+use nexus_exchange::{AsyncFrameReading, AsyncValueWriting, ExchangeError, Named};
 use shared_translator::Caller;
 use signal::{
-    Conclusion, Contracted, Delivery, Dispatch, ExchangeFault, FrameBody, FrameError,
-    HandshakeReceipt, Restorable, Signal, Signalizable,
+    Conclusion, Contracted, Delivery, Dispatch, ExchangeFault, Restorable, Signal, Signalizable,
 };
 
-use crate::asynchronous::{AsyncFrameReading, AsyncValueWriting};
+use crate::async_connection::{
+    AsyncServingConnection, dispatched, fault_after_query, query_from_dispatch,
+};
 use crate::closing::{Closable, SubscriptionClosing};
-use crate::generated::{Closing, Continuation, TransportBounded};
+use crate::generated::{Closing, TransportBounded};
 
 /// How a public exchange is answered: once, or with every frame of a stream
 /// until it finishes. Either way the exchange ends with `Delivery::End`.
@@ -146,7 +147,16 @@ where
                 return;
             }
         };
-        let (mut reading, writing) = stream.into_split();
+        let Ok(greeted) = AsyncServingConnection::<Nexus::Query, Nexus::Response, _>::greeted(
+            stream,
+            configuration.transport_timeout(),
+            configuration.frame_capacity(),
+        )
+        .await
+        else {
+            return;
+        };
+        let (mut reading, writing) = greeted.into_socket().into_split();
         let connection = Arc::new(Self {
             writing: tokio::sync::Mutex::new(writing),
             closing: Arc::new(SubscriptionClosing::default()),
@@ -154,9 +164,7 @@ where
             authority,
             caller,
         });
-        if let Continuation::Going = connection.greeted(&mut reading, &configuration).await {
-            connection.exchange(&mut reading, &nexus).await;
-        }
+        connection.exchange(&mut reading, &nexus).await;
         connection.end().await;
     }
 }
@@ -168,40 +176,6 @@ where
     Signal<Dispatch<Nexus::Query>>: Restorable<Dispatch<Nexus::Query>>,
     Delivery<Nexus::Response>: Signalizable,
 {
-    /// Reads the greeting, the connection's first frame, within the transport
-    /// timeout, and settles the contract or refuses it.
-    async fn greeted(
-        &self,
-        reading: &mut tokio::net::unix::OwnedReadHalf,
-        configuration: &Nexus::Configuration,
-    ) -> Continuation {
-        let read = reading
-            .read_frame_within_async(
-                configuration.transport_timeout(),
-                configuration.frame_capacity(),
-            )
-            .await;
-        match Self::dispatched(read) {
-            Ok(Some(Dispatch::Greet(greeting))) => {
-                let receipt = <Nexus::Query as Contracted>::receipt(&greeting);
-                let settled = matches!(receipt, HandshakeReceipt::Greeted(_));
-                match self
-                    .deliver(Delivery::Greeted(receipt), configuration)
-                    .await
-                {
-                    Ok(()) if settled => Continuation::Going,
-                    _ => Continuation::Ended,
-                }
-            }
-            Ok(Some(Dispatch::Query(_))) => {
-                self.faulted(ExchangeFault::GreetingExpected, configuration)
-                    .await
-            }
-            Ok(None) => Continuation::Ended,
-            Err(fault) => self.faulted(fault, configuration).await,
-        }
-    }
-
     /// Reads the connection's one query, admits it and answers it on a task of
     /// its own, then reads the connection until the exchange ends.
     async fn exchange(
@@ -218,13 +192,8 @@ where
                 configuration.frame_capacity(),
             )
             .await;
-        let query = match Self::dispatched(read) {
-            Ok(Some(Dispatch::Query(query))) => query,
-            Ok(Some(Dispatch::Greet(_))) => {
-                self.faulted(ExchangeFault::GreetingRepeated, &configuration)
-                    .await;
-                return;
-            }
+        let query = match query_from_dispatch(dispatched::<Nexus::Query>(read)) {
+            Ok(Some(query)) => query,
             Ok(None) => return,
             Err(fault) => {
                 self.faulted(fault, &configuration).await;
@@ -264,27 +233,8 @@ where
                 configuration.frame_capacity(),
             ) => read,
         };
-        let fault = match Self::dispatched(read) {
-            Ok(None) => return,
-            Ok(Some(Dispatch::Greet(_))) => ExchangeFault::GreetingRepeated,
-            Ok(Some(Dispatch::Query(_))) => ExchangeFault::QueryRepeated,
-            Err(fault) => fault,
-        };
-        self.faulted(fault, configuration).await;
-    }
-
-    /// The dispatch a frame read carries: `None` when the peer closed the
-    /// connection, and `UnreadableQuery` when the frame does not restore.
-    fn dispatched(
-        read: Result<Option<FrameBody>, FrameError>,
-    ) -> Result<Option<Dispatch<Nexus::Query>>, ExchangeFault> {
-        match read {
-            Ok(Some(body)) => body
-                .restored::<Dispatch<Nexus::Query>>()
-                .map(Some)
-                .map_err(|_| ExchangeFault::UnreadableQuery),
-            Ok(None) | Err(FrameError::Io(_)) => Ok(None),
-            Err(FrameError::BodyTooLarge { .. }) => Err(ExchangeFault::UnreadableQuery),
+        if let Some(fault) = fault_after_query(dispatched::<Nexus::Query>(read)) {
+            self.faulted(fault, configuration).await;
         }
     }
 
@@ -374,16 +324,11 @@ where
     }
 
     /// Ends the exchange with a fault it names.
-    async fn faulted(
-        &self,
-        fault: ExchangeFault,
-        configuration: &Nexus::Configuration,
-    ) -> Continuation {
+    async fn faulted(&self, fault: ExchangeFault, configuration: &Nexus::Configuration) {
         let _ = self
             .deliver(Delivery::End(Conclusion::Faulted(fault)), configuration)
             .await;
         self.end().await;
-        Continuation::Ended
     }
 
     async fn deliver(

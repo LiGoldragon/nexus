@@ -96,6 +96,15 @@ implementations, not on the Ethos traits.
 
 ## Shared serving
 
+On an async stream, `AsyncServingConnection::greeted` settles the Signal
+contract before handing any query to the handler. The connection can borrow
+its caller's stream and does not take over acceptance or peer authority.
+`exchange` awaits the handler and sends the stream of responses; normal
+exhaustion sends `Delivery::End`, while a departed peer drops the handler
+or stream. No blocking-pool bridge runs that handler.
+`AsyncQueryingConnection` performs the same exchange from the caller's end.
+The async byte framing is shared by the two ends in `nexus-exchange`.
+
 The serving, the sockets and the text are written once, for every Nexus, and
 each Nexus hand-writes only its own bodies. A dependency set that differs by
 consumer is a crate of its own:

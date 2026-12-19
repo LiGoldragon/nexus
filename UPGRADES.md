@@ -1,5 +1,20 @@
 # Upgrades
 
+## nexus-exchange and nexus-querying 0.8.1, nexus-serving 0.9.1 — async connections on Signal 13
+
+`AsyncServingConnection::greeted` accepts an async stream, including a
+borrow from an existing connection owner. Its `exchange` awaits the
+caller's handler and delivers the returned stream until it finishes or
+the peer leaves. There is no blocking-pool bridge. The synchronous
+answer adapters still work and share the greeting.
+
+Enable `nexus-querying/asynchronous` to use
+`AsyncQueryingConnection::greeted`, `open` and `next_answer`. Refused
+greetings cannot open an exchange. A completed exchange ends explicitly;
+EOF before completion is not success. Close a borrowed socket after use,
+error or cancellation. This maintenance line leaves the Signal 13 wire
+and dependency pins unchanged.
+
 ## nexus 0.14.0, nexus-exchange and nexus-querying 0.8.0, nexus-serving 0.9.0 — one codec for the whole train
 
 The nexus crates take the datom-codec, protos and signal every crate of the

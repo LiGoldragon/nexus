@@ -7,8 +7,8 @@
 //! exchange ends with `Delivery::End`, a one-answer exchange after its answer
 //! as a subscription after its last frame, so [`ExchangeFollowing`] reads any
 //! exchange the same way: each answer, until its end. A second query is a
-//! second connection. The connection is blocking; how long it waits is its
-//! [`Patience`].
+//! second connection. The blocking and asynchronous connections both take
+//! their bounds from [`Patience`].
 //!
 //! The traits declared in `ethos/querying.ethos` are generated into
 //! `src/generated/querying.rs` by ethos-zero; the flake's check refuses a
@@ -25,13 +25,17 @@ use nexus_exchange::{
     ValueWriting,
 };
 use signal::{
-    Conclusion, Contracted, Delivery, Dispatch, FrameCapacity, FrameError, HandshakeReceipt,
-    Restorable, Signal, Signalizable,
+    Conclusion, ContractDigest, Contracted, Delivery, Dispatch, FrameCapacity, FrameError,
+    HandshakeReceipt, Restorable, Signal, Signalizable,
 };
 
+#[cfg(feature = "asynchronous")]
+mod asynchronous;
 #[path = "generated/querying.rs"]
 mod generated;
 
+#[cfg(feature = "asynchronous")]
+pub use asynchronous::{AsyncQueryingConnection, AsyncQueryingExchange};
 pub use generated::Remaining;
 
 /// How long the querying side waits on the Nexus.
@@ -115,21 +119,11 @@ where
             capacity,
             contract: PhantomData,
         };
-        connection.dispatch(&Dispatch::Greet(Q::greeting()))?;
-        match connection.delivery()? {
-            Some(Delivery::Greeted(HandshakeReceipt::Greeted(_))) => Ok(connection),
-            Some(Delivery::Greeted(refused)) => Err(ExchangeError::GreetingRefused(refused)),
-            Some(Delivery::End(conclusion)) => match conclusion {
-                Conclusion::Faulted(fault) => Err(ExchangeError::Fault(fault)),
-                Conclusion::Completed => {
-                    Err(ExchangeError::Unexpected(Unasked::EndedBeforeGreeting))
-                }
-            },
-            Some(Delivery::Answer(_)) => {
-                Err(ExchangeError::Unexpected(Unasked::AnsweredBeforeGreeting))
-            }
-            None => Err(ExchangeError::Unexpected(Unasked::ClosedBeforeGreeting)),
-        }
+        let greeting = Q::greeting();
+        let expected = greeting.contract_digest;
+        connection.dispatch(&Dispatch::Greet(greeting))?;
+        settled(connection.delivery()?, expected)?;
+        Ok(connection)
     }
 
     fn open(&mut self, query: Q) -> Result<(), ExchangeError> {
@@ -171,21 +165,41 @@ impl<Connection: Querying> ExchangeFollowing for Connection {
     where
         Failure: From<ExchangeError>,
     {
-        loop {
-            match self.delivery()? {
-                Some(Delivery::Answer(response)) => answered(response)?,
-                Some(Delivery::End(conclusion)) => {
-                    return match conclusion {
-                        Conclusion::Completed => Ok(()),
-                        Conclusion::Faulted(fault) => Err(ExchangeError::Fault(fault).into()),
-                    };
-                }
-                Some(Delivery::Greeted(_)) => {
-                    return Err(ExchangeError::Unexpected(Unasked::GreetedAgain).into());
-                }
-                None => return Err(ExchangeError::Unexpected(Unasked::ClosedBeforeEnd).into()),
-            }
+        while let Some(response) = answer(self.delivery()?)? {
+            answered(response)?;
         }
+        Ok(())
+    }
+}
+
+fn settled<R>(
+    delivery: Option<Delivery<R>>,
+    expected: ContractDigest,
+) -> Result<(), ExchangeError> {
+    match delivery {
+        Some(Delivery::Greeted(HandshakeReceipt::Greeted(found))) if found == expected => Ok(()),
+        Some(Delivery::Greeted(HandshakeReceipt::Greeted(found))) => Err(
+            ExchangeError::GreetingRefused(HandshakeReceipt::ContractMismatch(found)),
+        ),
+        Some(Delivery::Greeted(refused)) => Err(ExchangeError::GreetingRefused(refused)),
+        Some(Delivery::End(Conclusion::Faulted(fault))) => Err(ExchangeError::Fault(fault)),
+        Some(Delivery::End(Conclusion::Completed)) => {
+            Err(ExchangeError::Unexpected(Unasked::EndedBeforeGreeting))
+        }
+        Some(Delivery::Answer(_)) => {
+            Err(ExchangeError::Unexpected(Unasked::AnsweredBeforeGreeting))
+        }
+        None => Err(ExchangeError::Unexpected(Unasked::ClosedBeforeGreeting)),
+    }
+}
+
+fn answer<R>(delivery: Option<Delivery<R>>) -> Result<Option<R>, ExchangeError> {
+    match delivery {
+        Some(Delivery::Answer(response)) => Ok(Some(response)),
+        Some(Delivery::End(Conclusion::Completed)) => Ok(None),
+        Some(Delivery::End(Conclusion::Faulted(fault))) => Err(ExchangeError::Fault(fault)),
+        Some(Delivery::Greeted(_)) => Err(ExchangeError::Unexpected(Unasked::GreetedAgain)),
+        None => Err(ExchangeError::Unexpected(Unasked::ClosedBeforeEnd)),
     }
 }
 

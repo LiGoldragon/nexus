@@ -28,7 +28,7 @@
 
 #![forbid(unsafe_code)]
 
-mod asynchronous;
+mod async_connection;
 mod bootstrap;
 mod closing;
 mod emission;
@@ -41,7 +41,7 @@ mod meta;
 mod paired;
 mod public;
 
-pub use asynchronous::{AsyncFrameReading, AsyncValueWriting};
+pub use async_connection::AsyncServingConnection;
 pub use bootstrap::BootstrapReading;
 pub use closing::{Closable, SubscriptionClosing};
 pub use emission::{EmissionLane, Emitting};
@@ -51,5 +51,6 @@ pub use listeners::{AcceptedPublic, Listeners, Listening, PeerAdmitting};
 pub use meta::{MetaAnswering, MetaConnection, MetaServing};
 pub use nexus::{Rejection, Unobserved};
 pub use nexus_exchange::SocketPaths;
+pub use nexus_exchange::{AsyncFrameReading, AsyncValueWriting};
 pub use paired::{PairedPeer, PeerMatching};
 pub use public::{ConnectionServing, PublicConnection, PublicServing, Reply};
