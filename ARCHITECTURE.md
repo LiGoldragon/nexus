@@ -126,9 +126,10 @@ consumer is a crate of its own:
   which a translator or a test greets and opens its one exchange on, for
   every exchange is one connection, dialed by the side that begins it;
   `ExchangeFollowing` reads that exchange's answers until its end.
-- `nexus-serving` is the daemon side. `Listeners` makes the runtime directory
-  its user's alone and binds the meta socket at start, and the public socket
-  once the Nexus is configured; neither refuses a caller. The public socket
+- `nexus-serving` is the daemon side. `Bootstrapped::bind_listeners` makes the
+  runtime directory its user's alone and binds both the meta and public
+  sockets at startup, without waiting for a Configure; neither refuses a
+  caller. The public socket
   serves every connection under the authority the Nexus's `PeerAdmitting`
   gives the connection's own kernel credentials. `PublicConnection` serves
   each accepted public connection on the runtime, and `MetaConnection` each
@@ -154,11 +155,12 @@ consumer is a crate of its own:
   `Bootstrap` is the one frame a Nexus starts with, written by the pair
   launcher: its `Place` and its `Admission`. It has no ancillary descriptor
   or readiness mark. `Bootstrapped::read` reads the frame and retains a local
-  duplicate of the input for the reply. The Nexus gets its `Listeners` only
-  through `bind_listeners`, which transfers the obligation to reply.
-  Publishing the public listener writes one `BootstrapReply::NexusListening`
-  Signal frame on the same connection. A file or pipe is not a reply
-  destination; the failed reply is reported without stopping startup.
+  duplicate of the input for the reply. The Nexus validates its startup
+  configuration before getting its `Listeners` through `bind_listeners`.
+  That call writes one `BootstrapReply::NexusListening` Signal frame on the
+  same connection only after both binds succeed. If the public bind fails,
+  the meta listener is dropped. A file or pipe is not a reply destination;
+  the failed reply is reported without stopping startup.
   The translator replies with `TranslatorAcknowledged` after its two
   listeners bind and its Listening is acknowledged. The Admission and both
   replies are outside every Nexus's public and meta contracts.

@@ -100,8 +100,6 @@ fn a_caller_is_served_on_both_sockets() {
     let _meta_caller = UnixStream::connect(&paths.meta).expect("meta connection");
     listeners.accept_meta().expect("a caller is served on meta");
 
-    let public = listeners.stage_public().expect("public socket");
-    listeners.publish_public(public);
     let _public_caller = UnixStream::connect(&paths.public).expect("public connection");
     let accepted = listeners
         .accept_public(&Admitting)
@@ -159,8 +157,6 @@ fn a_second_process_of_the_same_user_is_served() {
     let directory = fixture("second");
     let place = place(&directory, &directory);
     let (listeners, _launcher) = bind(&place);
-    let public = listeners.stage_public().expect("public socket");
-    listeners.publish_public(public);
     let paths = SocketPaths::<Probe>::from(&place);
 
     let mut other = Command::new(std::env::current_exe().expect("this test binary"))

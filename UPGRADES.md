@@ -1,5 +1,14 @@
 # Upgrades
 
+## serving 0.13.10 — both sockets bind at startup
+
+Validate the Nexus's startup configuration before calling
+`Bootstrapped::bind_listeners`. It binds meta and public without waiting for
+a Configure, then writes one `BootstrapReply::NexusListening`. Neither
+`stage_public` nor `publish_public` remains. A failed bind sends no reply;
+the meta socket is removed if the public bind fails. The bootstrap value,
+reply wire format, and Matrix format are unchanged.
+
 ## serving 0.13.9 — every Bootstrap is answered
 
 `Bootstrapped::<Bootstrap>::read` and `bind_listeners` are the only path

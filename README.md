@@ -16,10 +16,11 @@ ontology shared by every long-running Nexus while component repositories own
 their domain configuration, signal contracts, Sema records, and effects.
 
 Read the bootstrap from standard input with `Bootstrapped::<Bootstrap>::read`
-and obtain the listeners from its `bind_listeners`. The first public
-publication answers with the `NexusListening` Signal frame on the same
-connection, with no mark on the bootstrap. If the input was a file or a
-pipe, the failure to reply is reported and the Nexus still starts.
+and validate the Nexus's startup configuration before calling `bind_listeners`.
+It binds meta and public together at startup, without waiting for a Configure,
+then writes one `NexusListening` Signal frame on the same connection. A bind
+failure sends no readiness reply. If the input was a file or a pipe, the
+failure to reply is reported and the Nexus still starts.
 
 The first shared type is `ConfigurationState<C>`. A fresh Sema seeds it from
 the executable's built-in default. Ordinary Configure may update it while no

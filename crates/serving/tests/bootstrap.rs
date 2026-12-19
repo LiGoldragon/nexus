@@ -1,8 +1,9 @@
-//! A launcher sends one Signal frame. Publication answers that sender even
-//! after the child's original input has been closed.
+//! A launcher sends one Signal frame. Binding both listeners answers that
+//! sender even after the child's original input has been closed.
 
 use nexus_exchange::{
-    Admission, ComponentName, ComponentTitle, FrameDeadline, Named, RetryDelay, ValueRestoring,
+    Admission, ComponentName, ComponentTitle, FrameDeadline, Named, RetryDelay, SocketPaths,
+    ValueRestoring,
 };
 use nexus_serving::{Bootstrap, BootstrapReply, BootstrapSending, Bootstrapped, Listening};
 use shared_translator::placement::{Place, PlaceName, Runtime, State};
@@ -10,7 +11,8 @@ use signal::{ByteViewable, Framable, FrameCapacity, FrameReading, Signalizable};
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read, Seek, Write, pipe};
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::time::Duration;
 
@@ -50,16 +52,13 @@ fn framed(bootstrap: &Bootstrap) -> Vec<u8> {
 }
 
 #[test]
-fn plain_bootstrap_is_answered_only_on_publication_after_original_input_closes() {
+fn plain_bootstrap_answers_once_when_both_sockets_listen() {
     let directory = tempfile::tempdir().unwrap();
     let bootstrap = bootstrap(directory.path());
     let (mut launcher, member) = UnixStream::pair().unwrap();
     launcher.send_bootstrap(&bootstrap).unwrap();
     let startup = Bootstrapped::<Bootstrap>::read(member).unwrap();
     assert_eq!(startup.value(), &bootstrap);
-    let listeners = startup.bind_listeners::<Probe>().unwrap();
-    let public = listeners.stage_public().unwrap();
-
     launcher.set_nonblocking(true).unwrap();
     assert_eq!(
         launcher.read(&mut [0]).unwrap_err().kind(),
@@ -70,14 +69,45 @@ fn plain_bootstrap_is_answered_only_on_publication_after_original_input_closes()
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
 
-    listeners.publish_public(public);
+    let listeners = startup.bind_listeners::<Probe>().unwrap();
     let reply: BootstrapReply = launcher
         .read_frame(FrameCapacity::default())
         .unwrap()
         .restored()
         .unwrap();
     assert_eq!(reply, BootstrapReply::NexusListening);
+    for socket in [&listeners.paths().meta, &listeners.paths().public] {
+        UnixStream::connect(socket).unwrap();
+    }
     assert_eq!(launcher.read(&mut [0]).unwrap(), 0, "exactly one reply");
+}
+
+#[test]
+fn an_occupied_public_socket_prevents_the_reply_and_releases_meta() {
+    let directory = tempfile::tempdir().unwrap();
+    let bootstrap = bootstrap(directory.path());
+    let paths = SocketPaths::<Probe>::from(&bootstrap.place);
+    let _occupying_listener = UnixListener::bind(&paths.public).unwrap();
+    let occupied_inode = std::fs::metadata(&paths.public).unwrap().ino();
+    let (mut launcher, member) = UnixStream::pair().unwrap();
+    launcher.send_bootstrap(&bootstrap).unwrap();
+
+    let error = Bootstrapped::<Bootstrap>::read(member)
+        .unwrap()
+        .bind_listeners::<Probe>()
+        .err()
+        .expect("binding must fail while public is occupied");
+    assert_eq!(error.kind(), ErrorKind::AddrInUse);
+    launcher
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    assert_eq!(launcher.read(&mut [0]).unwrap(), 0, "no readiness reply");
+    assert!(!paths.meta.try_exists().unwrap(), "meta socket was removed");
+    assert_eq!(
+        std::fs::metadata(&paths.public).unwrap().ino(),
+        occupied_inode
+    );
+    UnixStream::connect(&paths.public).expect("the original listener is still reachable");
 }
 
 #[test]
@@ -111,7 +141,6 @@ fn a_writable_bootstrap_file_is_not_a_reply_destination() {
         .unwrap()
         .bind_listeners::<Probe>()
         .unwrap();
-    listeners.publish_public(listeners.stage_public().unwrap());
     assert_eq!(std::fs::read(path).unwrap(), original);
     UnixStream::connect(&listeners.paths().public).unwrap();
 }
@@ -128,7 +157,6 @@ fn a_bootstrap_pipe_still_starts_the_nexus_without_a_reply_channel() {
         .unwrap()
         .bind_listeners::<Probe>()
         .unwrap();
-    listeners.publish_public(listeners.stage_public().unwrap());
     for socket in [&listeners.paths().meta, &listeners.paths().public] {
         UnixStream::connect(socket).unwrap();
     }

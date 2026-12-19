@@ -2,9 +2,9 @@
 //!
 //! A Nexus makes its place's runtime directory, with its parents if absent,
 //! and sets its mode to [`RUNTIME_DIRECTORY_MODE`], its user's alone, at each
-//! start, before it binds; every socket of the Nexus is in it. It binds its
-//! meta socket first and its public socket once it is configured, both named
-//! after it in that directory. Every exchange is one connection, dialed by
+//! start, before it binds; every socket of the Nexus is in it. It binds both
+//! its meta and public sockets at startup, named after it in that directory,
+//! without waiting for a Configure. Every exchange is one connection, dialed by
 //! the side that begins it: both sockets serve each connection on the
 //! runtime, its one exchange on a task of its own, answered once or with a
 //! subscription's frames until its stream ends, and every exchange ends with
@@ -24,10 +24,10 @@
 //! the call, or unanswered. A Nexus waits for an outcome with no time of its
 //! own; the call's time is inside its emission. A Nexus starts from the one
 //! [`Bootstrap`] frame its pair launcher writes: its place and its admission.
-//! The Nexus reads it with [`Bootstrapped::read`] and gets its listeners
-//! only from [`Bootstrapped::bind_listeners`]. Public publication answers
-//! with one [`BootstrapReply`] on the same connection, or reports why
-//! the reply could not be sent.
+//! The Nexus reads it with [`Bootstrapped::read`], validates its startup
+//! configuration, and gets its listeners only from [`Bootstrapped::bind_listeners`].
+//! Once both binds succeed, that call writes one [`BootstrapReply`] on the
+//! same connection, or reports why the reply could not be sent.
 //!
 //! What a Nexus writes is its own bodies: [`MetaAnswering`] answers a meta
 //! query once or with a stream, [`PublicServing`] admits a public query and
