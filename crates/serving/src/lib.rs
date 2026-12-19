@@ -27,7 +27,7 @@
 //! The Nexus reads it with [`Bootstrapped::read`] and restores its typed
 //! Matrix with [`Bootstrapped::read_matrix`]. Only the resulting
 //! [`MatrixStartup`] can bind the listeners. Once both binds succeed,
-//! [`MatrixStartup::bind_listeners`] writes one [`BootstrapReply`] on the
+//! [`MatrixStartup::bind_listeners`] writes one `BootstrapReply` on the
 //! same connection, or reports why the reply could not be sent.
 //! A Matrix that does not restore prevents startup; a missing setting in
 //! a restored Matrix is answered by the Nexus's own output to the input
@@ -58,12 +58,14 @@ mod reach;
 mod startup;
 
 pub use async_connection::AsyncServingConnection;
-pub use bootstrap::{BootstrapSending, Bootstrapped, TranslatorBootstrapValue};
+pub use bootstrap::{
+    BootstrapMember, BootstrapReplyRestoring, BootstrapSending, Bootstrapped,
+    TranslatorBootstrapValue,
+};
 pub use closing::{Closable, SubscriptionClosing};
 pub use emission::{EmissionLane, Emitting};
 pub use generated::{
-    Bootstrap, BootstrapReply, Closing, Continuation, DepthLimit, NodeLimit, TextLimits,
-    TranslatorBootstrap,
+    Bootstrap, Closing, Continuation, DepthLimit, NodeLimit, TextLimits, TranslatorBootstrap,
 };
 pub use listener::{OwnedListener, SocketBinding};
 pub use listeners::{AcceptedMeta, AcceptedPublic, Listeners, Listening, PeerAdmitting};

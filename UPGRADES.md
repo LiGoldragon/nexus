@@ -1,5 +1,15 @@
 # Upgrades
 
+## serving 0.13.14 — bootstrap replies are receive-only outside serving
+
+Read a reply with `FrameBody::restore_bootstrap_reply` from
+`BootstrapReplyRestoring`, which observes a `BootstrapMember`. The
+wire type is no longer public; the Nexus binding its two sockets through
+`MatrixStartup::bind_listeners` is the only serving path that writes
+`NexusListening`. The wire is unchanged. A reply attempt reports the
+socket write's own refusal, and `ReplyDropped` includes the descriptor
+duplication error when no reply was attempted.
+
 ## exchange 0.13.2, querying 0.12.3, serving 0.13.13 — async exchange
 
 Use `AsyncServingConnection::greeted` and `exchange` to await the query and

@@ -1,6 +1,6 @@
 [package]
 name = "nexus-serving"
-version = "0.13.13"
+version = "0.13.14"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -14,7 +14,6 @@ datom = ["dep:datom-codec", "dep:protos", "nexus/datom", "nexus-exchange/datom"]
 
 [dependencies]
 datom-codec = { git = "https://github.com/LiGoldragon/datom-codec", rev = "f95dddeecaddf1a2ce9314e653c68862cc575e4d", optional = true }
-libc = "0.2"
 # futures-channel, futures-util, mio and tokio carry the dependency edges the build base's
 # shared feature set attaches.
 futures-channel = { version = "0.3.34", default-features = false, features = ["sink"] }
@@ -30,7 +29,7 @@ tokio = { version = "1.53.1", default-features = false, features = ["rt", "net",
 
 [dev-dependencies]
 tempfile = "3"
-nix = { version = "0.30", features = ["signal"] }
+nix = { version = "0.30", features = ["resource", "signal"] }
 nexus-querying = { path = "../querying", version = "0.12.3", features = ["asynchronous"] }
 tokio = { version = "1.53.1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
 

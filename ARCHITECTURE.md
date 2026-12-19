@@ -176,11 +176,13 @@ consumer is a crate of its own:
   Matrix and its keeper, and
   writes one `BootstrapReply::NexusListening` Signal frame on the bootstrap
   connection only after both binds succeed. If the public bind fails, the
-  meta listener is dropped. A file or pipe is not a reply destination; the
-  failed reply is reported as `ENOTSOCK` without stopping startup.
+  meta listener is dropped. A reply to a file or pipe is refused by the
+  socket write itself, and its `ENOTSOCK` is reported without stopping startup.
   The translator replies with `TranslatorAcknowledged` after its two
   listeners bind and its Listening is acknowledged. The Admission and both
-  replies are outside every Nexus's public and meta contracts.
+  replies are outside every Nexus's public and meta contracts. The reply's
+  wire type is private to serving; the launcher restores only a
+  `BootstrapMember` observation from a frame.
 
 A Nexus implements `MetaAnswering`, `PublicServing`, `PeerAdmitting` and
 `Named` with its own bodies. Whatever Ethos can declare

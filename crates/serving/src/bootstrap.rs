@@ -1,17 +1,50 @@
 //! The launcher sends one Signal frame and the child answers on that same
 //! connection. There is no mark or second descriptor in the request.
 
-use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixStream;
 
 use nexus_exchange::{ExchangeError, ValueRestoring};
-use signal::{FrameCapacity, FrameReading, FrameWriting, Restorable, Signal, Signalizable};
+use signal::{
+    FrameBody, FrameCapacity, FrameReading, FrameWriting, Restorable, Signal, Signalizable,
+};
 
 use crate::generated::{BootstrapReply, TranslatorBootstrap};
+
+/// Which member's readiness was observed on a bootstrap connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BootstrapMember {
+    Nexus,
+    Translator,
+}
+
+/// Reads a member's Bootstrap reply without exposing the reply wire type.
+///
+/// Only startup can write that type: a Nexus tells after binding its listeners.
+///
+/// ```compile_fail,E0432
+/// use nexus_serving::BootstrapReply;
+/// ```
+///
+/// ```compile_fail,E0599
+/// use nexus_serving::BootstrapMember;
+/// use signal::Signalizable;
+/// let _ = BootstrapMember::Nexus.signalize();
+/// ```
+pub trait BootstrapReplyRestoring {
+    fn restore_bootstrap_reply(self) -> Result<BootstrapMember, ExchangeError>;
+}
+
+impl BootstrapReplyRestoring for FrameBody {
+    fn restore_bootstrap_reply(self) -> Result<BootstrapMember, ExchangeError> {
+        Ok(match self.restored()? {
+            BootstrapReply::NexusListening => BootstrapMember::Nexus,
+            BootstrapReply::TranslatorAcknowledged => BootstrapMember::Translator,
+        })
+    }
+}
 
 fn bootstrap_capacity() -> FrameCapacity {
     FrameCapacity::from(signal::MAXIMUM_SIGNAL_BYTES)
@@ -143,23 +176,18 @@ impl BootstrapReturn {
     }
 
     fn send(channel: io::Result<OwnedFd>, reply: &BootstrapReply) -> Result<(), ExchangeError> {
-        let input = File::from(channel?);
-        if !input.metadata()?.file_type().is_socket() {
-            return Err(io::Error::from_raw_os_error(libc::ENOTSOCK).into());
-        }
-        write_bootstrap_frame(&mut UnixStream::from(OwnedFd::from(input)), reply)
+        write_bootstrap_frame(&mut UnixStream::from(channel?), reply)
     }
 }
 
 impl Drop for BootstrapReturn {
     fn drop(&mut self) {
-        if self.0.is_some() {
-            let _ = writeln!(
-                io::stderr().lock(),
-                "{:?}",
-                BootstrapDiagnostic::ReplyDropped
-            );
-        }
+        let Some(channel) = &self.0 else { return };
+        let mut stderr = io::stderr().lock();
+        let _ = match channel {
+            Ok(_) => writeln!(stderr, "{:?}", BootstrapDiagnostic::ReplyDropped),
+            Err(error) => writeln!(stderr, "{:?}", (BootstrapDiagnostic::ReplyDropped, error)),
+        };
     }
 }
 

@@ -25,7 +25,7 @@ binding or replying. Otherwise `MatrixStartup::bind_listeners` binds both
 sockets without waiting for Configure, then writes one `NexusListening`
 Signal frame on the same connection. A failed bind sends no readiness
 reply; the child reports that it dropped the readiness duty untold. If the
-bootstrap input was a file or a pipe, the failed reply is reported as
+bootstrap input was a file or a pipe, the socket write itself reports
 `ENOTSOCK` and the Nexus still starts. A setting absent in a restored
 Matrix does not postpone binding; an input that needs it is answered by
 the Nexus's own output.

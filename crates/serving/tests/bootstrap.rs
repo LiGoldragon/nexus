@@ -2,21 +2,27 @@
 //! sender even after the child's original input has been closed.
 
 use nexus_exchange::{
-    Admission, ComponentName, ComponentTitle, FrameDeadline, MatrixKeeper, MatrixPlacing, Named,
-    RetryDelay, SocketPaths, ValueRestoring,
+    Admission, ComponentName, ComponentTitle, ExchangeError, FrameDeadline, MatrixKeeper,
+    MatrixPlacing, Named, RetryDelay, SocketPaths,
 };
-use nexus_serving::{Bootstrap, BootstrapReply, BootstrapSending, Bootstrapped, Listening};
+use nexus_serving::{
+    Bootstrap, BootstrapMember, BootstrapReplyRestoring, BootstrapSending, Bootstrapped, Listening,
+};
+use nix::errno::Errno;
+use nix::sys::resource::{Resource, getrlimit, setrlimit};
 use shared_translator::placement::{Place, PlaceName, Runtime, State};
 use signal::{
     ByteViewable, ContractDigest, Contracted, Framable, FrameCapacity, FrameReading, FrameWriting,
     Handshake, Signal, SignalFileRefusal, Signalizable,
 };
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, Write, pipe};
 use std::net::Shutdown;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 struct Probe;
@@ -71,6 +77,158 @@ fn assert_no_reply(launcher: &mut UnixStream) {
     assert_eq!(launcher.read(&mut [0]).unwrap(), 0, "no readiness reply");
 }
 
+fn assert_nexus_reply(channel: &mut UnixStream) {
+    let reply = channel
+        .read_frame(FrameCapacity::default())
+        .unwrap()
+        .restore_bootstrap_reply()
+        .unwrap();
+    assert_eq!(reply, BootstrapMember::Nexus);
+}
+
+const DIAGNOSTIC_ACTION: &str = "NEXUS_TEST_BOOTSTRAP_DIAGNOSTIC_ACTION";
+const DIAGNOSTIC_CHILD: &str = "bootstrap_diagnostic_child";
+
+#[derive(Clone, Copy)]
+enum DiagnosticAction {
+    Bind,
+    Drop,
+    DropWithoutDuplicate,
+}
+
+impl DiagnosticAction {
+    fn invocation(self) -> &'static str {
+        match self {
+            Self::Bind => "bind",
+            Self::Drop => "drop",
+            Self::DropWithoutDuplicate => "drop-without-duplicate",
+        }
+    }
+
+    fn spawn(self, input: Stdio) -> Child {
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", DIAGNOSTIC_CHILD, "--ignored", "--nocapture"])
+            .env(DIAGNOSTIC_ACTION, self.invocation())
+            .stdin(input)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("diagnostic child starts")
+    }
+
+    fn on_socket(self, bootstrap: &Bootstrap) -> (UnixStream, Child) {
+        let (mut sender, input) = UnixStream::pair().unwrap();
+        let child = self.spawn(Stdio::from(OwnedFd::from(input)));
+        sender.send_bootstrap(bootstrap).unwrap();
+        sender
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        (sender, child)
+    }
+}
+
+fn stderr_of(child: Child) -> String {
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "diagnostic child failed: {}\nstdout: {}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stderr).unwrap()
+}
+
+/// The lowest available fd is opened before lowering the child's soft limit.
+/// Reading stdin and writing stderr still work, but a new duplicate cannot.
+fn fill_descriptor_table() -> File {
+    let last = File::open("/dev/null").unwrap();
+    let (_, hard) = getrlimit(Resource::RLIMIT_NOFILE).unwrap();
+    setrlimit(
+        Resource::RLIMIT_NOFILE,
+        (last.as_raw_fd() + 1).try_into().unwrap(),
+        hard,
+    )
+    .unwrap();
+    last
+}
+
+#[test]
+#[ignore = "subprocess entry point; the startup diagnostic scenarios invoke it"]
+fn bootstrap_diagnostic_child() {
+    let invocation = std::env::var(DIAGNOSTIC_ACTION).expect("child fixture action");
+    let action = [
+        DiagnosticAction::Bind,
+        DiagnosticAction::Drop,
+        DiagnosticAction::DropWithoutDuplicate,
+    ]
+    .into_iter()
+    .find(|action| action.invocation() == invocation)
+    .expect("defined diagnostic action");
+    let last = matches!(action, DiagnosticAction::DropWithoutDuplicate).then(fill_descriptor_table);
+    let startup = Bootstrapped::<Bootstrap>::read(std::io::stdin().lock()).unwrap();
+    nix::unistd::close(0).unwrap();
+    match action {
+        DiagnosticAction::Bind => {
+            startup
+                .read_matrix::<Probe, Handshake>()
+                .unwrap()
+                .bind_listeners()
+                .unwrap();
+        }
+        DiagnosticAction::Drop | DiagnosticAction::DropWithoutDuplicate => drop(startup),
+    }
+    drop(last);
+}
+
+#[test]
+fn a_child_reports_dropped_duty_once_without_replying() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut sender, child) = DiagnosticAction::Drop.on_socket(&bootstrap(directory.path()));
+    assert_no_reply(&mut sender);
+    assert_eq!(stderr_of(child), "ReplyDropped\n");
+}
+
+#[test]
+fn a_child_reports_the_duplicate_error_when_it_drops_the_duty() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut sender, child) =
+        DiagnosticAction::DropWithoutDuplicate.on_socket(&bootstrap(directory.path()));
+    assert_no_reply(&mut sender);
+    let error = std::io::Error::from(Errno::EMFILE);
+    assert_eq!(stderr_of(child), format!("(ReplyDropped, {error:?})\n"));
+}
+
+#[test]
+fn a_child_reports_the_pipes_own_write_refusal_once_and_still_binds() {
+    let directory = tempfile::tempdir().unwrap();
+    let bootstrap = bootstrap(directory.path());
+    compile_matrix(&bootstrap);
+    let mut child = DiagnosticAction::Bind.spawn(Stdio::piped());
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&framed(&bootstrap))
+        .unwrap();
+    let error = ExchangeError::from(std::io::Error::from(Errno::ENOTSOCK));
+    assert_eq!(
+        stderr_of(child),
+        format!("(ReplyNotSent, NexusListening, {error:?})\n")
+    );
+}
+
+#[test]
+fn a_child_is_silent_after_a_sent_reply() {
+    let directory = tempfile::tempdir().unwrap();
+    let bootstrap = bootstrap(directory.path());
+    compile_matrix(&bootstrap);
+    let (mut sender, child) = DiagnosticAction::Bind.on_socket(&bootstrap);
+    assert_nexus_reply(&mut sender);
+    assert_eq!(sender.read(&mut [0]).unwrap(), 0, "exactly one reply");
+    assert_eq!(stderr_of(child), "");
+}
+
 #[test]
 fn a_compiled_matrix_is_restored_before_both_sockets_listen_and_the_reply_is_sent() {
     let directory = tempfile::tempdir().unwrap();
@@ -95,12 +253,7 @@ fn a_compiled_matrix_is_restored_before_both_sockets_listen_and_the_reply_is_sen
     let bound = startup.bind_listeners().unwrap();
     assert_eq!(bound.matrix, matrix);
     assert_eq!(bound.keeper, keeper(&bootstrap));
-    let reply: BootstrapReply = launcher
-        .read_frame(FrameCapacity::default())
-        .unwrap()
-        .restored()
-        .unwrap();
-    assert_eq!(reply, BootstrapReply::NexusListening);
+    assert_nexus_reply(&mut launcher);
     for socket in [
         &bound.listeners.paths().meta,
         &bound.listeners.paths().public,

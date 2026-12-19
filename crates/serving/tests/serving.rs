@@ -37,7 +37,6 @@ enum Query {
 enum Response {
     Counted(u32),
     Followed(signal::Frame<u32, u32>),
-    UnknownPeer,
 }
 
 impl Contracted for Query {
@@ -48,8 +47,7 @@ impl Contracted for Query {
 
 impl Contracted for Response {
     const CONTRACT_DIGEST: ContractDigest =
-        Handshake::of_source("Signal [] [] [ Counted.Integer Followed UnknownPeer ] []")
-            .contract_digest;
+        Handshake::of_source("Signal [] [] [ Counted.Integer Followed ] []").contract_digest;
 }
 
 impl Greeting for Query {
@@ -156,7 +154,7 @@ impl PublicServing for CounterNexus {
     type Change = u32;
     type Configuration = ();
     type Authority = ();
-    type Grant = Option<shared_translator::Caller>;
+    type Grant = ();
     type Input = Query;
 
     fn configuration(&self) -> Arc<()> {
@@ -169,17 +167,21 @@ impl PublicServing for CounterNexus {
         caller: Option<&shared_translator::Caller>,
         query: Query,
     ) -> (Self::Grant, Query) {
-        (caller.cloned(), query)
+        assert_eq!(
+            caller.map(|caller| caller.process_id.0),
+            Some(i64::from(std::process::id())),
+            "the serving path carries the fixture client's kernel PID"
+        );
+        ((), query)
     }
 
     fn answer(
         &self,
-        grant: Self::Grant,
+        _grant: Self::Grant,
         input: Query,
         _configuration: Arc<()>,
     ) -> Reply<Response, u32, u32> {
         match input {
-            Query::Set(_) if grant.is_none() => Reply::Once(Response::UnknownPeer),
             Query::Count(count) | Query::Set(count) => Reply::Once(Response::Counted(count + 1)),
             Query::Follow => {
                 let frames = futures_util::stream::iter::<[signal::Frame<u32, u32>; 2]>([
