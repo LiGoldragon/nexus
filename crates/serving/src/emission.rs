@@ -3,27 +3,66 @@
 
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use tokio::sync::watch;
 
 use nexus::{Rejection, Unobserved};
 use nexus_exchange::lane::{Frame, IdleLaneReading, Kind, Lane, LaneWriting};
-use nexus_exchange::{DeadlineStream, ValidAdmission};
+use nexus_exchange::{AdmissionAccess, DeadlineStream, UnixAdmission};
 use signal::{ByteViewable, Restorable, Signal, Signalizable};
 
-/// The translator's public socket, which the Nexus's emissions go to, and the
-/// admission's frame deadline they are written and read once begun within.
+type Startup = dyn Fn(&EmissionLane) + Send + Sync;
+
+/// The translator's public socket and the shared readiness gate for emissions.
 pub struct EmissionLane {
     translator_socket: PathBuf,
     frame_deadline: Duration,
+    listening: Mutex<Vec<watch::Receiver<bool>>>,
+    startup: Box<Startup>,
 }
 
 impl EmissionLane {
-    pub fn new(translator_socket: PathBuf, admission: ValidAdmission) -> Self {
+    pub fn new(
+        translator_socket: PathBuf,
+        admission: UnixAdmission,
+        startup: impl Fn(&Self) + Send + Sync + 'static,
+    ) -> Self {
         Self {
             translator_socket,
-            frame_deadline: admission.deadline,
+            frame_deadline: admission.deadline(),
+            listening: Mutex::default(),
+            startup: Box::new(startup),
         }
     }
+    /// A successful Acknowledged registers the connection that carried
+    /// Listening, then runs the Nexus's startup effects on the blocking pool.
+    pub(crate) fn acknowledged(self: &Arc<Self>, connection: watch::Receiver<bool>) {
+        let mut listening = self
+            .listening
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        listening.retain(connection_open);
+        listening.push(connection);
+        drop(listening);
+
+        let lane = Arc::clone(self);
+        tokio::task::spawn_blocking(move || (lane.startup)(&lane));
+    }
+
+    fn is_listening(&self) -> bool {
+        let mut listening = self
+            .listening
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        listening.retain(connection_open);
+        !listening.is_empty()
+    }
+}
+
+fn connection_open(connection: &watch::Receiver<bool>) -> bool {
+    !*connection.borrow() && connection.has_changed().is_ok()
 }
 
 pub trait Emitting {
@@ -68,6 +107,9 @@ impl EmissionLane {
         &self,
         emission: &Emission,
     ) -> Result<UnixStream, Unobserved> {
+        if !self.is_listening() {
+            return Err(Unobserved::Unsubmitted);
+        }
         let unsubmitted = |_| Unobserved::Unsubmitted;
         let stream = UnixStream::connect(&self.translator_socket).map_err(unsubmitted)?;
         let response_stream = stream.try_clone().map_err(unsubmitted)?;

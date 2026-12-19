@@ -1,5 +1,21 @@
 # Upgrades
 
+## nexus 0.19.2, exchange 0.13.1, querying 0.12.2, serving 0.13.4
+
+- The library gets public caller credentials once, at accept. Serving takes
+  the whole accepted connection; an unnamed caller is served, and matches no
+  peer set on meta. `admitted` prepares every query and `carried` registers
+  the subscription without refusing it. A refusal is a response of the Nexus.
+- Use `UnixAdmission::try_from(&admission)` with the bootstrap wire value and
+  `AdmissionAccess` for the times. There is no separate checked Nexus value.
+- The translator opens a lasting Listening exchange on the Nexus's meta
+  Signal. Acknowledged starts the Nexus's startup effects. Losing that
+  connection stops admission of new emissions; an Unsubmitted does not. Wire
+  framing is unchanged; a Nexus adopting these two meta variants changes its
+  meta greeting and must move its translator and meta CLI with it.
+- The hand-declared ConfigurationState digest is pinned by a test for two
+  arguments. No Matrix format or public contract digest changes in Nexus.
+
 ## nexus-exchange 0.13.0, nexus 0.19.1, nexus-serving 0.13.3, nexus-querying 0.12.1 — the Matrix file, a peer found, and a Publisher that holds no state
 
 Every crate moves from signal 18.0.0 (1ba7c85) to signal 18.1.1

@@ -9,13 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_channel::mpsc::{UnboundedSender, unbounded};
+use nexus::{Acknowledged, Acknowledging, Listening, ListeningQuery};
 use nexus_exchange::{
-    ComponentName, ComponentTitle, ExchangeError, Named, ValidAdmission, ValueWriting,
+    ComponentName, ComponentTitle, ExchangeError, Named, UnixAdmission, ValueWriting,
 };
 use nexus_querying::{ExchangeFollowing, Patience, Querying, QueryingConnection};
 use nexus_serving::{
-    ConnectionServing, MetaAnswering, MetaConnection, MetaServing, PublicConnection, PublicServing,
-    Reply, SubscriptionClosing,
+    AcceptedPublic, ConnectionServing, EmissionLane, MetaAnswering, MetaConnection, MetaServing,
+    PublicConnection, PublicServing, Reply, SubscriptionClosing,
 };
 use signal::{
     Conclusion, ContractDigest, Contracted, Delivery, ExchangeFault, FrameCapacity, FrameReading,
@@ -27,12 +28,35 @@ enum Query {
     Count(u32),
     Follow,
     Set(u32),
+    Listening(Listening),
 }
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq)]
 enum Response {
     Counted(u32),
     Followed(signal::Frame<u32, u32>),
+    UnknownPeer,
+    Acknowledged(Acknowledged),
+}
+
+impl ListeningQuery for Query {
+    fn listening(listening: Listening) -> Self {
+        Self::Listening(listening)
+    }
+
+    fn is_listening(&self) -> bool {
+        matches!(self, Self::Listening(_))
+    }
+}
+
+impl Acknowledging for Response {
+    fn acknowledged(acknowledged: Acknowledged) -> Self {
+        Self::Acknowledged(acknowledged)
+    }
+
+    fn is_acknowledged(&self) -> bool {
+        matches!(self, Self::Acknowledged(_))
+    }
 }
 
 impl Contracted for Query {
@@ -80,6 +104,7 @@ impl MetaAnswering for SettingNexus {
 
     fn answer(&self, input: Query) -> Reply<Response, u32, u32> {
         match input {
+            Query::Listening(_) => panic!("readiness is answered by the library"),
             Query::Count(count) => Reply::Once(Response::Counted(count * 2)),
             Query::Follow => {
                 let setting = self.setting.lock().expect("setting");
@@ -125,11 +150,8 @@ impl SettingNexus {
     }
 }
 
-fn admission() -> ValidAdmission {
-    ValidAdmission {
-        deadline: Duration::from_millis(500),
-        retry_delay: Duration::from_millis(5),
-    }
+fn admission() -> UnixAdmission {
+    UnixAdmission::new(Duration::from_millis(500), Duration::from_millis(5)).expect("admission")
 }
 
 impl PublicServing for CounterNexus {
@@ -141,29 +163,31 @@ impl PublicServing for CounterNexus {
     type Change = u32;
     type Configuration = ();
     type Authority = ();
-    type Grant = ();
+    type Grant = Option<shared_translator::Caller>;
     type Input = Query;
 
-    fn configuration(&self) -> Option<Arc<()>> {
-        Some(Arc::new(()))
+    fn configuration(&self) -> Arc<()> {
+        Arc::new(())
     }
 
     fn admitted(
         &self,
         _authority: &(),
-        _caller: &shared_translator::Caller,
+        caller: Option<&shared_translator::Caller>,
         query: Query,
-    ) -> Option<((), Query)> {
-        Some(((), query))
+    ) -> (Self::Grant, Query) {
+        (caller.cloned(), query)
     }
 
     fn answer(
         &self,
-        _grant: (),
+        grant: Self::Grant,
         input: Query,
         _configuration: Arc<()>,
     ) -> Reply<Response, u32, u32> {
         match input {
+            Query::Listening(_) => Reply::Once(Response::UnknownPeer),
+            Query::Set(_) if grant.is_none() => Reply::Once(Response::UnknownPeer),
             Query::Count(count) | Query::Set(count) => Reply::Once(Response::Counted(count + 1)),
             Query::Follow => {
                 let frames = futures_util::stream::iter::<[signal::Frame<u32, u32>; 2]>([
@@ -178,9 +202,7 @@ impl PublicServing for CounterNexus {
         }
     }
 
-    fn carried(&self, _grant: &(), _closing: &Arc<SubscriptionClosing>) -> bool {
-        true
-    }
+    fn carried(&self, _grant: &Self::Grant, _closing: &Arc<SubscriptionClosing>) {}
 
     fn answered(output: Response) -> Response {
         output
@@ -235,6 +257,7 @@ fn meta(
         server,
         Arc::clone(nexus),
         admission(),
+        Arc::new(EmissionLane::new("unused.sock".into(), admission(), |_| {})),
     ));
     greeted(client)
 }
@@ -244,8 +267,11 @@ fn meta(
 fn public(runtime: &tokio::runtime::Runtime) -> QueryingConnection<Query, Response> {
     let (server, client) = std::os::unix::net::UnixStream::pair().expect("pair");
     runtime.spawn(PublicConnection::<CounterNexus>::serve(
-        server,
-        (),
+        AcceptedPublic {
+            stream: server,
+            authority: (),
+            caller: None,
+        },
         CounterNexus,
         admission(),
     ));
@@ -328,6 +354,18 @@ fn the_public_socket_answers_once_or_with_every_frame_then_ends_the_exchange() {
         Response::Followed(signal::Frame::Changed(1))
     );
     ended(&mut following);
+}
+
+#[test]
+fn a_nexus_answers_an_unnamed_caller_with_its_own_refusal() {
+    let runtime = runtime();
+    let mut querying = public(&runtime);
+    querying.open(Query::Set(8)).expect("query");
+    assert_eq!(
+        answer(querying.delivery().expect("delivery")),
+        Response::UnknownPeer
+    );
+    ended(&mut querying);
 }
 
 /// A connection carries one exchange: a second query on it breaks the

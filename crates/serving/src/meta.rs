@@ -13,20 +13,24 @@ use std::marker::PhantomData;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
-use nexus_exchange::{Named, ValidAdmission};
+use nexus_exchange::{Named, UnixAdmission};
 use shared_translator::Caller;
 use signal::{Delivery, Dispatch, Greeting, Restorable, Signal, Signalizable};
 
+use nexus::{Acknowledged, Acknowledging, ListeningQuery};
+
 use crate::closing::SubscriptionClosing;
+use crate::emission::EmissionLane;
+use crate::listeners::AcceptedPublic;
 use crate::public::{ConnectionServing, PublicConnection, PublicServing, Reply};
 
 /// The bodies a Nexus writes for its meta socket.
 pub trait MetaAnswering: Send + Sync + 'static {
     type Component: Named;
     /// The query of every meta exchange, the call its contract declares.
-    type Query: Greeting + Send + 'static;
+    type Query: Greeting + ListeningQuery + Send + 'static;
     /// The response every answer on a meta exchange carries.
-    type Response: Send + 'static;
+    type Response: Acknowledging + Send + 'static;
     /// The state a meta subscription opens with: the configuration, as a
     /// Nexus answers a Subscribe of it.
     type State: Send + 'static;
@@ -59,7 +63,8 @@ pub trait MetaServing {
     fn serve(
         stream: UnixStream,
         answering: Arc<Self::Answering>,
-        admission: ValidAdmission,
+        admission: UnixAdmission,
+        emissions: Arc<EmissionLane>,
     ) -> impl Future<Output = ()> + Send + 'static;
 }
 
@@ -75,12 +80,19 @@ where
     fn serve(
         stream: UnixStream,
         answering: Arc<Answering>,
-        admission: ValidAdmission,
+        admission: UnixAdmission,
+        emissions: Arc<EmissionLane>,
     ) -> impl Future<Output = ()> + Send + 'static {
         PublicConnection::<MetaSide<Answering>>::serve(
-            stream,
-            (),
-            MetaSide { answering },
+            AcceptedPublic {
+                stream,
+                authority: (),
+                caller: None,
+            },
+            MetaSide {
+                answering,
+                emissions,
+            },
             admission,
         )
     }
@@ -91,12 +103,14 @@ where
 /// its stream finishes or the peer abandons it.
 struct MetaSide<Answering> {
     answering: Arc<Answering>,
+    emissions: Arc<EmissionLane>,
 }
 
 impl<Answering> Clone for MetaSide<Answering> {
     fn clone(&self) -> Self {
         Self {
             answering: Arc::clone(&self.answering),
+            emissions: Arc::clone(&self.emissions),
         }
     }
 }
@@ -113,17 +127,17 @@ impl<Answering: MetaAnswering> PublicServing for MetaSide<Answering> {
     type Grant = ();
     type Input = Answering::Query;
 
-    fn configuration(&self) -> Option<Arc<()>> {
-        Some(Arc::new(()))
+    fn configuration(&self) -> Arc<()> {
+        Arc::new(())
     }
 
     fn admitted(
         &self,
         _authority: &(),
-        _caller: &Caller,
+        _caller: Option<&Caller>,
         query: Self::Query,
-    ) -> Option<((), Self::Query)> {
-        Some(((), query))
+    ) -> ((), Self::Query) {
+        ((), query)
     }
 
     fn answer(
@@ -132,12 +146,17 @@ impl<Answering: MetaAnswering> PublicServing for MetaSide<Answering> {
         input: Self::Query,
         _configuration: Arc<()>,
     ) -> Reply<Self::Response, Self::State, Self::Change> {
-        self.answering.answer(input)
+        if input.is_listening() {
+            Reply::Listening(
+                Acknowledging::acknowledged(Acknowledged {}),
+                Arc::clone(&self.emissions),
+            )
+        } else {
+            self.answering.answer(input)
+        }
     }
 
-    fn carried(&self, _grant: &(), _closing: &Arc<SubscriptionClosing>) -> bool {
-        true
-    }
+    fn carried(&self, _grant: &(), _closing: &Arc<SubscriptionClosing>) {}
 
     fn answered(output: Self::Response) -> Self::Response {
         output

@@ -1,12 +1,10 @@
 //! The public socket's connections.
 
 use std::future::Future;
-use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nexus_exchange::lane::PeerCalling;
-use nexus_exchange::{ExchangeError, Named, ValidAdmission, ValueRestoring};
+use nexus_exchange::{AdmissionAccess, ExchangeError, Named, UnixAdmission, ValueRestoring};
 use shared_translator::Caller;
 use signal::{
     Conclusion, Delivery, Dispatch, ExchangeFault, FrameBody, FrameCapacity, FrameError, Greeting,
@@ -15,13 +13,17 @@ use signal::{
 
 use crate::asynchronous::{AsyncFrameReading, AsyncValueWriting};
 use crate::closing::{Closable, SubscriptionClosing};
+use crate::emission::EmissionLane;
 use crate::generated::{Closing, Continuation};
+use crate::listeners::AcceptedPublic;
 
 /// How a public exchange is answered: once, or with every frame of a stream
-/// until it finishes. Either way the exchange ends with `Delivery::End`.
+/// until it finishes, or a readiness acknowledgement on a lasting connection.
 pub enum Reply<Output, State, Change> {
     Once(Output),
     Subscribed(signal::Stream<State, Change>),
+    /// Acknowledge the translator and hold the readiness connection open.
+    Listening(Output, Arc<EmissionLane>),
 }
 
 /// The bodies a Nexus writes for its public socket.
@@ -45,18 +47,17 @@ pub trait PublicServing: Clone + Send + Sync + 'static {
     /// The query an admitted exchange answers.
     type Input: Send + 'static;
 
-    /// The configuration as it stands, or `None` once it is gone.
-    fn configuration(&self) -> Option<Arc<Self::Configuration>>;
+    /// The configuration as it stands for the next exchange.
+    fn configuration(&self) -> Arc<Self::Configuration>;
 
-    /// Admits the exchange of a connection admitted under `authority` from
-    /// `caller`, the peer's own credentials. `None` ends the connection
-    /// unanswered.
+    /// Prepares the exchange under the authority assigned at accept. The
+    /// caller is unnamed if the kernel could not supply its credentials.
     fn admitted(
         &self,
         authority: &Self::Authority,
-        caller: &Caller,
+        caller: Option<&Caller>,
         query: Self::Query,
-    ) -> Option<(Self::Grant, Self::Input)>;
+    ) -> (Self::Grant, Self::Input);
 
     /// Answers one admitted exchange. It runs on the runtime's blocking pool,
     /// so a slow attempt holds no other connection back.
@@ -68,8 +69,8 @@ pub trait PublicServing: Clone + Send + Sync + 'static {
     ) -> Reply<Self::Output, Self::State, Self::Change>;
 
     /// Registers a subscription opened for `grant`, which the Nexus may close
-    /// later; `false` refuses it and ends the connection.
-    fn carried(&self, grant: &Self::Grant, closing: &Arc<SubscriptionClosing>) -> bool;
+    /// later.
+    fn carried(&self, grant: &Self::Grant, closing: &Arc<SubscriptionClosing>);
 
     /// The response an answer carries.
     fn answered(output: Self::Output) -> Self::Response;
@@ -97,7 +98,7 @@ pub struct PublicConnection<Nexus: PublicServing> {
     /// Set once the connection ends, which wakes its reading.
     ended: tokio::sync::watch::Sender<bool>,
     authority: Nexus::Authority,
-    caller: Caller,
+    caller: Option<Caller>,
     /// How long a frame once begun may take, from the bootstrap admission.
     deadline: Duration,
 }
@@ -110,10 +111,9 @@ pub trait ConnectionServing {
     /// admission's frame deadline; after it the connection may be quiet
     /// before its query for as long as the peer likes.
     fn serve(
-        stream: UnixStream,
-        authority: <Self::Nexus as PublicServing>::Authority,
+        accepted: AcceptedPublic<<Self::Nexus as PublicServing>::Authority>,
         nexus: Self::Nexus,
-        admission: ValidAdmission,
+        admission: UnixAdmission,
     ) -> impl Future<Output = ()> + Send + 'static;
 }
 
@@ -127,19 +127,16 @@ where
     type Nexus = Nexus;
 
     async fn serve(
-        stream: UnixStream,
-        authority: Nexus::Authority,
+        accepted: AcceptedPublic<Nexus::Authority>,
         nexus: Nexus,
-        admission: ValidAdmission,
+        admission: UnixAdmission,
     ) {
         let title = Nexus::Component::title().0;
-        let caller = match stream.peer_caller() {
-            Ok(caller) => caller,
-            Err(error) => {
-                eprintln!("{title} public peer lookup failed: {error}");
-                return;
-            }
-        };
+        let AcceptedPublic {
+            stream,
+            authority,
+            caller,
+        } = accepted;
         let stream = match stream
             .set_nonblocking(true)
             .and_then(|()| tokio::net::UnixStream::from_std(stream))
@@ -157,7 +154,7 @@ where
             ended: tokio::sync::watch::Sender::new(false),
             authority,
             caller,
-            deadline: admission.deadline,
+            deadline: admission.deadline(),
         });
         if let Continuation::Going = connection.greeted(&mut reading).await {
             connection.exchange(&mut reading, &nexus).await;
@@ -201,9 +198,6 @@ where
         reading: &mut tokio::net::unix::OwnedReadHalf,
         nexus: &Nexus,
     ) {
-        let Some(configuration) = nexus.configuration() else {
-            return;
-        };
         let read = reading
             .read_frame_after_idle_async(self.deadline, FrameCapacity::default())
             .await;
@@ -219,19 +213,10 @@ where
                 return;
             }
         };
-        // The authority is the connection's: the Nexus admits the exchange
-        // under it, and an exchange it does not admit ends the connection
-        // unanswered.
-        let Some((grant, input)) = nexus.admitted(&self.authority, &self.caller, query) else {
-            return;
-        };
+        let (grant, input) = nexus.admitted(&self.authority, self.caller.as_ref(), query);
+        let configuration = nexus.configuration();
         let ended = self.ended.subscribe();
-        tokio::spawn(Arc::clone(self).exchanged(
-            nexus.clone(),
-            grant,
-            input,
-            Arc::clone(&configuration),
-        ));
+        tokio::spawn(Arc::clone(self).exchanged(nexus.clone(), grant, input, configuration));
         self.watched(reading, ended).await;
     }
 
@@ -292,12 +277,27 @@ where
         match answer {
             Ok(Reply::Once(output)) => self.answer(output).await,
             Ok(Reply::Subscribed(stream)) => self.subscribed(&nexus, grant, stream).await,
+            Ok(Reply::Listening(acknowledged, lane)) => self.listening(acknowledged, lane).await,
             Err(error) => eprintln!(
                 "{} public attempt failed: {error}",
                 Nexus::Component::title().0
             ),
         }
         self.end().await;
+    }
+
+    /// The successful acknowledgement lets the lane emit while this
+    /// exchange is alive. The exchange ends only when its connection ends.
+    async fn listening(&self, acknowledged: Nexus::Output, lane: Arc<EmissionLane>) {
+        let mut ended = self.ended.subscribe();
+        if self
+            .deliver(Delivery::Answer(Nexus::answered(acknowledged)))
+            .await
+            .is_ok()
+        {
+            lane.acknowledged(ended.clone());
+            let _ = ended.wait_for(|ended| *ended).await;
+        }
     }
 
     /// Answers a one-answer exchange with its one answer, then ends it
@@ -319,16 +319,15 @@ where
         grant: Nexus::Grant,
         stream: signal::Stream<Nexus::State, Nexus::Change>,
     ) {
-        if nexus.carried(&grant, &self.closing) {
-            self.follow(nexus, stream).await;
-        }
+        nexus.carried(&grant, &self.closing);
+        self.follow(stream).await;
     }
 
     /// Sends each frame of the stream as one answer, until the stream
     /// finishes or the subscription closes, and concludes it as its closing
     /// says: a stream that finished ends the exchange Completed; a subscriber
     /// whose authority is gone, or who abandoned it, is sent nothing more.
-    async fn follow(&self, nexus: &Nexus, mut stream: signal::Stream<Nexus::State, Nexus::Change>) {
+    async fn follow(&self, mut stream: signal::Stream<Nexus::State, Nexus::Change>) {
         use futures_util::StreamExt;
         let concluded = loop {
             let frame = tokio::select! {
@@ -339,9 +338,6 @@ where
             let Some(frame) = frame else {
                 break Closing::Finished;
             };
-            if nexus.configuration().is_none() {
-                break Closing::Withdrawn;
-            }
             let answer = Delivery::Answer(Nexus::answered(Nexus::subscribed(frame)));
             if self.deliver(answer).await.is_err() {
                 break Closing::Withdrawn;
@@ -349,7 +345,7 @@ where
         };
         drop(stream);
         self.closing.close(concluded.clone());
-        if matches!(concluded, Closing::Finished) && nexus.configuration().is_some() {
+        if matches!(concluded, Closing::Finished) {
             let _ = self.deliver(Delivery::End(Conclusion::Completed)).await;
         }
     }

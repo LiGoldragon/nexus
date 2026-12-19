@@ -8,6 +8,20 @@
 #[rustfmt::skip]
 extern crate alloc;
 #[rustfmt::skip]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "datom",
+    derive(datom_codec::Datomizable, datom_codec::Compositional)
+)]
+pub struct Listening {}
+#[rustfmt::skip]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "datom",
+    derive(datom_codec::Datomizable, datom_codec::Compositional)
+)]
+pub struct Acknowledged {}
+#[rustfmt::skip]
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(
     feature = "datom",
@@ -132,6 +146,20 @@ pub trait ReadsKernelIdentity {
     fn read_kernel_identity<N: std::convert::AsRef<std::path::Path>>(
         input: N,
     ) -> alloc::string::String;
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Listening {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(8494706413280972065i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Acknowledged {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(-4415790929945907514i64),
+        &[],
+    );
 }
 #[rustfmt::skip]
 impl ::signal::Contracted for Reached {

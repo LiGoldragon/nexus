@@ -1,14 +1,22 @@
 //! An emission ends in the outcome the translator answers with, or
 //! unobserved: unsubmitted, rejected before the call, or unanswered.
 
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use nexus_exchange::ValidAdmission;
+use nexus::{Acknowledged, Acknowledging, Listening, ListeningQuery};
 use nexus_exchange::lane::{Frame, Kind, Lane, LaneReading, LaneWriting};
-use nexus_serving::{EmissionLane, Emitting, Rejection, Unobserved};
-use signal::{ByteViewable, Signalizable};
+use nexus_exchange::{ComponentName, ComponentTitle, Named, UnixAdmission};
+use nexus_querying::{Patience, Querying, QueryingConnection};
+use nexus_serving::{
+    EmissionLane, Emitting, MetaAnswering, MetaConnection, MetaServing, Rejection, Reply,
+    Unobserved,
+};
+use signal::{
+    ByteViewable, ContractDigest, Delivery, FrameCapacity, Greeting, Handshake, Signalizable,
+};
 
 const LIMIT: usize = signal::MAXIMUM_SIGNAL_BYTES;
 
@@ -23,18 +31,122 @@ enum Outcome {
     Went(u32),
 }
 
-fn lane_within(socket: PathBuf, deadline: Duration) -> EmissionLane {
-    EmissionLane::new(
-        socket,
-        ValidAdmission {
-            deadline,
-            retry_delay: Duration::from_millis(5),
-        },
-    )
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+struct MetaQuery(Listening);
+
+impl ListeningQuery for MetaQuery {
+    fn listening(listening: Listening) -> Self {
+        Self(listening)
+    }
+
+    fn is_listening(&self) -> bool {
+        true
+    }
 }
 
-fn lane(socket: PathBuf) -> EmissionLane {
-    lane_within(socket, Duration::from_secs(1))
+impl Greeting for MetaQuery {
+    const GREETING: ContractDigest = Handshake::of_source(
+        "Signal [ :nexus:[ Listening Acknowledged ] ] [ Listening ] [ Acknowledged ]",
+    )
+    .contract_digest;
+}
+
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+struct MetaResponse(Acknowledged);
+
+impl Acknowledging for MetaResponse {
+    fn acknowledged(acknowledged: Acknowledged) -> Self {
+        Self(acknowledged)
+    }
+
+    fn is_acknowledged(&self) -> bool {
+        true
+    }
+}
+
+struct Meta;
+
+impl Named for Meta {
+    fn name() -> ComponentName {
+        ComponentName("probe".into())
+    }
+
+    fn title() -> ComponentTitle {
+        ComponentTitle("Probe".into())
+    }
+}
+
+impl MetaAnswering for Meta {
+    type Component = Self;
+    type Query = MetaQuery;
+    type Response = MetaResponse;
+    type State = ();
+    type Change = ();
+
+    fn answer(&self, _: MetaQuery) -> Reply<MetaResponse, (), ()> {
+        panic!("the library answers Listening")
+    }
+
+    fn subscribed(_: signal::Frame<(), ()>) -> MetaResponse {
+        panic!("the fixture has no subscriptions")
+    }
+}
+
+type Readiness = QueryingConnection<MetaQuery, MetaResponse>;
+
+struct Probe {
+    lane: Arc<EmissionLane>,
+    admission: UnixAdmission,
+    runtime: tokio::runtime::Runtime,
+    started: mpsc::Receiver<()>,
+}
+
+impl Probe {
+    fn new(socket: PathBuf, deadline: Duration) -> Self {
+        let admission = UnixAdmission::new(deadline, Duration::from_millis(5)).expect("admission");
+        let (starting, started) = mpsc::channel();
+        Self {
+            lane: Arc::new(EmissionLane::new(socket, admission, move |_| {
+                starting.send(()).expect("start observed");
+            })),
+            admission,
+            runtime: tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .expect("runtime"),
+            started,
+        }
+    }
+
+    fn listening(&self) -> (Readiness, tokio::task::JoinHandle<()>) {
+        let (server, client) = UnixStream::pair().expect("connections");
+        let serving = self.runtime.spawn(MetaConnection::<Meta>::serve(
+            server,
+            Arc::new(Meta),
+            self.admission,
+            Arc::clone(&self.lane),
+        ));
+        let mut control = Readiness::greeted(
+            client,
+            Patience::Until(std::time::Instant::now() + Duration::from_secs(2)),
+            FrameCapacity::default(),
+        )
+        .expect("greeting");
+        control.open(MetaQuery(Listening {})).expect("Listening");
+        assert!(matches!(
+            control.delivery().expect("answer"),
+            Some(Delivery::Answer(MetaResponse(Acknowledged {}))),
+        ));
+        self.started
+            .recv_timeout(Duration::from_secs(2))
+            .expect("startup");
+        (control, serving)
+    }
+
+    fn emit(&self) -> Result<Outcome, Unobserved> {
+        self.lane.emit(&Emission::Go(3))
+    }
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -72,7 +184,9 @@ fn emitted(name: &str, answer: Option<Frame>) -> Result<Outcome, Unobserved> {
     let directory = fixture(name);
     let socket = directory.join("probe-translator.sock");
     let answering = translator(&socket, answer);
-    let outcome = lane(socket).emit::<_, Outcome>(&Emission::Go(3));
+    let probe = Probe::new(socket, Duration::from_secs(1));
+    let _listening = probe.listening();
+    let outcome = probe.emit();
     answering.join().expect("translator");
     std::fs::remove_dir_all(directory).expect("fixture cleanup");
     outcome
@@ -101,9 +215,53 @@ fn an_answered_emission_is_the_translators_outcome() {
 #[test]
 fn an_unreached_translator_leaves_the_emission_unsubmitted() {
     let directory = fixture("unreached");
-    let outcome = lane(directory.join("absent.sock")).emit::<_, Outcome>(&Emission::Go(3));
+    let probe = Probe::new(directory.join("absent.sock"), Duration::from_secs(1));
+    let _listening = probe.listening();
+    let outcome = probe.emit();
     std::fs::remove_dir_all(directory).expect("fixture cleanup");
     assert_eq!(outcome, Err(Unobserved::Unsubmitted));
+}
+
+#[test]
+fn only_the_readiness_connection_gates_emissions_and_each_listening_starts_again() {
+    let directory = fixture("readiness");
+    let socket = directory.join("probe-translator.sock");
+    let probe = Probe::new(socket.clone(), Duration::from_secs(1));
+
+    let bound = UnixListener::bind(&socket).expect("socket bound, no Listening");
+    bound.set_nonblocking(true).expect("nonblocking");
+    assert_eq!(probe.emit(), Err(Unobserved::Unsubmitted));
+    assert_eq!(
+        bound.accept().expect_err("no emission sent").kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    drop(bound);
+    std::fs::remove_file(&socket).expect("unlink");
+
+    let (control, serving) = probe.listening();
+    assert_eq!(probe.emit(), Err(Unobserved::Unsubmitted));
+    let answer = Outcome::Went(3).signalize().expect("outcome");
+    let answering = translator(
+        &socket,
+        Some(emission_frame(Kind::Answered, answer.bytes().to_vec())),
+    );
+    assert_eq!(
+        probe.emit(),
+        Ok(Outcome::Went(3)),
+        "Unsubmitted did not end readiness"
+    );
+    answering.join().expect("translator");
+
+    drop(control);
+    probe.runtime.block_on(serving).expect("readiness EOF");
+    assert_eq!(probe.emit(), Err(Unobserved::Unsubmitted));
+
+    let _reconnected = probe.listening();
+    assert!(
+        probe.started.try_recv().is_err(),
+        "each Listening starts once"
+    );
+    std::fs::remove_dir_all(directory).expect("fixture cleanup");
 }
 
 #[test]
@@ -164,8 +322,9 @@ fn an_answer_that_begins_after_the_frame_deadline_is_still_read() {
             )
             .expect("emission answer");
     });
-    let outcome =
-        lane_within(socket, Duration::from_millis(300)).emit::<_, Outcome>(&Emission::Go(3));
+    let probe = Probe::new(socket, Duration::from_millis(300));
+    let _listening = probe.listening();
+    let outcome = probe.emit();
     answering.join().expect("translator");
     std::fs::remove_dir_all(directory).expect("fixture cleanup");
     assert_eq!(outcome, Ok(Outcome::Went(3)));
@@ -189,8 +348,10 @@ fn an_answer_that_outgrows_signals_largest_frame_leaves_the_emission_unanswered(
         let mut until_closed = Vec::new();
         let _ = stream.read_to_end(&mut until_closed);
     });
+    let probe = Probe::new(socket, Duration::from_secs(1));
+    let _listening = probe.listening();
     let started = std::time::Instant::now();
-    let outcome = lane(socket).emit::<_, Outcome>(&Emission::Go(3));
+    let outcome = probe.emit();
     let elapsed = started.elapsed();
     answering.join().expect("translator");
     std::fs::remove_dir_all(directory).expect("fixture cleanup");

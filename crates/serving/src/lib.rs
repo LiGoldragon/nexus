@@ -17,7 +17,9 @@
 //! the authority [`PeerAdmitting::peer`] gives the connection's own kernel
 //! credentials: the Nexus matches them to a peer it keeps from meta, or
 //! serves the caller as its own user. The Nexus sends each external effect to
-//! its translator on the emission lane, and the emission ends in its own
+//! its translator on the emission lane, gated by the translator's lasting
+//! Listening exchange on meta. Each Acknowledged starts the Nexus's startup
+//! effects. The emission ends in its own
 //! outcome or [`Unobserved`]: unsubmitted, rejected by the translator before
 //! the call, or unanswered. A Nexus waits for an outcome with no time of its
 //! own; the call's time is inside its emission. A Nexus starts from the one

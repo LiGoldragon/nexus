@@ -117,7 +117,7 @@ consumer is a crate of its own:
   contract (`PeerPlacing::peer_socket_path`), the one path to a peer; the
   bootstrap `Admission` a pair launcher
   hands both processes, two times, `FrameDeadline` and `RetryDelay`, in
-  milliseconds, and its checked `ValidAdmission`, the blocking half of
+  milliseconds, and the shared checked `UnixAdmission`, the blocking half of
   `signal`'s exchange layer, the translator's lane frames, whose text
   answers end with one `Ended` or `Failed` frame. Its `datom`
   feature is the one per-consumer feature: the translator's text side may

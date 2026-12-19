@@ -26,7 +26,6 @@ mod memory;
 mod naming;
 mod paths;
 
-pub use admission::ValidAdmission;
 pub use exchange::{
     EndingFrameReading, ExchangeError, IdleFrameReading, RetryingAccept, ValueRestoring,
     ValueWriting,
@@ -39,4 +38,4 @@ pub use generated::{
 pub use matrix::{MatrixKeeper, MatrixPlacing};
 pub use memory::MemoryPlacing;
 pub use paths::SocketPaths;
-pub use shared_translator::unix::DeadlineStream;
+pub use shared_translator::unix::{Admission as UnixAdmission, AdmissionAccess, DeadlineStream};

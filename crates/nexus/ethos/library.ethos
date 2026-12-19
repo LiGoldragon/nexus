@@ -6,7 +6,9 @@ Library
   :std:convert:[ AsRef Into ]
   :std:path:[ Path ]
   :core:primitive:[ str u64 ] ]
-[ Reached.Integer
+[ Listening.{}
+  Acknowledged.{}
+  Reached.Integer
   Rejection.[ Unadmitted Undecodable ]
   Unobserved.[
     Unsubmitted

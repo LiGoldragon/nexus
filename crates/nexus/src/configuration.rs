@@ -110,6 +110,15 @@ mod tests {
     }
 
     #[test]
+    fn configuration_state_bears_the_same_declared_digest_for_any_argument() {
+        use signal::{ContractDigest, Contracted};
+
+        let declared = ContractDigest(-6747489772880741291);
+        assert_eq!(ConfigurationState::<String>::CONTRACT_DIGEST, declared);
+        assert_eq!(ConfigurationState::<u32>::CONTRACT_DIGEST, declared);
+    }
+
+    #[test]
     fn configuration_state_is_a_portable_archive() {
         let state = ConfigurationState::from_default(String::from("default"));
         let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&state).expect("archive state");

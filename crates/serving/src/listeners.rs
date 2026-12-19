@@ -5,7 +5,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Condvar, Mutex};
 
 use nexus_exchange::lane::PeerCalling;
-use nexus_exchange::{Named, RetryingAccept, SocketPaths, ValidAdmission};
+use nexus_exchange::{AdmissionAccess, Named, RetryingAccept, SocketPaths, UnixAdmission};
 use shared_translator::Caller;
 use shared_translator::placement::Place;
 
@@ -18,14 +18,14 @@ pub struct Listeners<Component> {
     meta: OwnedListener,
     public: Mutex<Option<OwnedListener>>,
     public_ready: Condvar,
-    admission: ValidAdmission,
+    admission: UnixAdmission,
 }
 
-/// A public connection accepted, with the authority its peer was admitted
-/// under.
+/// A public connection with its accept-time credentials and authority.
 pub struct AcceptedPublic<Authority> {
     pub stream: UnixStream,
     pub authority: Authority,
+    pub caller: Option<Caller>,
 }
 
 /// The authority each caller on a Nexus's public socket is served under. The
@@ -36,7 +36,8 @@ pub trait PeerAdmitting {
 
     /// The authority of the caller, the connection's own kernel credentials:
     /// a peer the Nexus keeps from meta, matched by them, or its own user.
-    fn peer(&self, caller: &Caller) -> Self::Authority;
+    /// An unnamed caller matches no peer set on meta.
+    fn peer(&self, caller: Option<&Caller>) -> Self::Authority;
 }
 
 pub trait Listening: Sized {
@@ -44,7 +45,7 @@ pub trait Listening: Sized {
 
     /// Makes the place's runtime directory its user's alone, then binds the
     /// meta socket.
-    fn bind(place: &Place, admission: ValidAdmission) -> std::io::Result<Self>;
+    fn bind(place: &Place, admission: UnixAdmission) -> std::io::Result<Self>;
 
     /// Binds the public socket, not yet accepting.
     fn stage_public(&self) -> std::io::Result<OwnedListener>;
@@ -57,8 +58,8 @@ pub trait Listening: Sized {
     fn accept_meta(&self) -> std::io::Result<UnixStream>;
 
     /// Waits for the public socket, then accepts the next connection, under
-    /// the authority the Nexus gives its caller; a connection whose caller the
-    /// kernel cannot name is reported and closed.
+    /// the authority the Nexus gives its caller, even if the kernel cannot
+    /// name the caller.
     fn accept_public<Admitting: PeerAdmitting>(
         &self,
         admitting: &Admitting,
@@ -66,13 +67,13 @@ pub trait Listening: Sized {
 
     fn paths(&self) -> &SocketPaths<Self::Component>;
 
-    fn admission(&self) -> ValidAdmission;
+    fn admission(&self) -> UnixAdmission;
 }
 
 impl<Component: Named> Listening for Listeners<Component> {
     type Component = Component;
 
-    fn bind(place: &Place, admission: ValidAdmission) -> std::io::Result<Self> {
+    fn bind(place: &Place, admission: UnixAdmission) -> std::io::Result<Self> {
         place.prepared()?;
         let paths = SocketPaths::<Component>::from(place);
         let meta = OwnedListener::bind(paths.meta.clone())?;
@@ -101,7 +102,7 @@ impl<Component: Named> Listening for Listeners<Component> {
     fn accept_meta(&self) -> std::io::Result<UnixStream> {
         self.meta
             .listener()
-            .accept_with_retry(self.admission.retry_delay)
+            .accept_with_retry(self.admission.retry_delay())
             .map(|(stream, _)| stream)
     }
 
@@ -122,33 +123,32 @@ impl<Component: Named> Listening for Listeners<Component> {
         let listener = public
             .as_ref()
             .expect("public listener notified only after binding");
-        loop {
-            let stream = listener
-                .listener()
-                .accept_with_retry(self.admission.retry_delay)?
-                .0;
-            let actual = match stream.peer_caller() {
-                Ok(actual) => actual,
-                Err(error) => {
-                    eprintln!(
-                        "{} public peer lookup failed: {error}",
-                        Component::title().0
-                    );
-                    continue;
-                }
-            };
-            return Ok(AcceptedPublic {
-                stream,
-                authority: admitting.peer(&actual),
-            });
-        }
+        let (stream, _) = listener
+            .listener()
+            .accept_with_retry(self.admission.retry_delay())?;
+        let caller = match stream.peer_caller() {
+            Ok(caller) if caller.process_id.0 > 0 => Some(caller),
+            Ok(_) => None,
+            Err(error) => {
+                eprintln!(
+                    "{} public peer lookup failed: {error}",
+                    Component::title().0
+                );
+                None
+            }
+        };
+        Ok(AcceptedPublic {
+            stream,
+            authority: admitting.peer(caller.as_ref()),
+            caller,
+        })
     }
 
     fn paths(&self) -> &SocketPaths<Component> {
         &self.paths
     }
 
-    fn admission(&self) -> ValidAdmission {
+    fn admission(&self) -> UnixAdmission {
         self.admission
     }
 }

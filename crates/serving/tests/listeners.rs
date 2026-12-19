@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 
 use nexus_exchange::{
     Admission, ComponentName, ComponentTitle, FrameDeadline, Named, RetryDelay, SocketPaths,
-    ValidAdmission,
+    UnixAdmission,
 };
 use nexus_serving::{Listeners, Listening, PeerAdmitting, RUNTIME_DIRECTORY_MODE};
 use shared_translator::Caller;
@@ -39,8 +39,8 @@ struct Admitting;
 impl PeerAdmitting for Admitting {
     type Authority = Authority;
 
-    fn peer(&self, caller: &Caller) -> Authority {
-        Authority(caller.process_id.0)
+    fn peer(&self, caller: Option<&Caller>) -> Authority {
+        Authority(caller.expect("named peer").process_id.0)
     }
 }
 
@@ -62,8 +62,8 @@ fn place(runtime: &Path, state: &Path) -> Place {
     }
 }
 
-fn admission() -> ValidAdmission {
-    ValidAdmission::try_from(&Admission {
+fn admission() -> UnixAdmission {
+    UnixAdmission::try_from(&Admission {
         frame_deadline: FrameDeadline(1_000),
         retry_delay: RetryDelay(10),
     })
@@ -165,6 +165,10 @@ fn a_second_process_of_the_same_user_is_served() {
         .accept_public(&Admitting)
         .expect("a second process is served on public");
     assert_eq!(accepted.authority, Authority(i64::from(other.id())));
+    assert_eq!(
+        accepted.caller.expect("accepted credentials").process_id.0,
+        i64::from(other.id())
+    );
     assert_ne!(other.id(), std::process::id());
 
     drop(other.stdin.take());
