@@ -13,24 +13,7 @@ extern crate alloc;
     feature = "datom",
     derive(datom_codec::Datomizable, datom_codec::Compositional)
 )]
-pub struct Capacity(pub i64);
-#[rustfmt::skip]
-#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(
-    feature = "datom",
-    derive(datom_codec::Datomizable, datom_codec::Compositional)
-)]
 pub struct Reached(pub i64);
-#[rustfmt::skip]
-#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(
-    feature = "datom",
-    derive(datom_codec::Datomizable, datom_codec::Compositional)
-)]
-pub enum CapacityRefusal {
-    Zero,
-    Negative,
-}
 #[rustfmt::skip]
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(
@@ -69,18 +52,17 @@ pub trait Subscribable {
 pub trait Publishing {
     type State;
     type Change;
-    fn create(
-        input_0: Self::State,
-        input_1: Capacity,
-    ) -> core::result::Result<Self, CapacityRefusal>
+    fn create(input: Self::State) -> Self
     where
         Self: Sized;
     fn publish(&self, input: Self::Change) -> Reached;
-    fn resize(
-        &mut self,
-        input: Capacity,
-    ) -> core::result::Result<Reached, CapacityRefusal>;
     fn open(&self) -> signal::Stream<Self::State, Self::Change>;
+}
+#[rustfmt::skip]
+pub trait Superseding: Sized {
+    fn supersedes<N: std::borrow::Borrow<Self>>(&self, input: N) -> bool
+    where
+        Self: Sized;
 }
 #[rustfmt::skip]
 pub trait Relocating: Sized {
@@ -155,23 +137,9 @@ pub trait ReadsKernelIdentity {
     ) -> alloc::string::String;
 }
 #[rustfmt::skip]
-impl ::signal::Contracted for Capacity {
-    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-        ::signal::ContractDigest(-2329649327531975098i64),
-        &[],
-    );
-}
-#[rustfmt::skip]
 impl ::signal::Contracted for Reached {
     const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
         ::signal::ContractDigest(871215378035300938i64),
-        &[],
-    );
-}
-#[rustfmt::skip]
-impl ::signal::Contracted for CapacityRefusal {
-    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-        ::signal::ContractDigest(7570581448767274207i64),
         &[],
     );
 }

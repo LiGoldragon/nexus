@@ -54,45 +54,42 @@ answered from a `Publisher<State, Change>`. The Publisher holds the one current
 published state; the owning actor reads it through `Subscribable::state` and
 keeps no second copy. It is generic over the state and change and its fields
 are its own, so it is the one hand-written type of this concern; every trait it
-bears and the `Capacity` and `Reached` it speaks in are declared in
-`ethos/library.ethos` and generated. Its state bears `signal::Following`,
-declared in signal beside `Frame` and `Stream`, since the subscriber folds each
-`Changed` into its copy by the same fold; the bound `State: Following` is the
-assertion that a stream's state bears it.
+bears and the `Reached` it speaks in are declared in `ethos/library.ethos` and
+generated. Its state bears `signal::Following`, declared in signal beside
+`Frame` and `Stream`, since the subscriber folds each `Changed` into its copy
+by the same fold; the bound `State: Following` is the assertion that a stream's
+state bears it.
 
-- `publish(change)` takes the state out of its lock, folds the change in with
-  `signal::Following::after` (no copy of the state per change), advances a position
-  the Publisher owns, and keeps `(position, change)` among the last `Capacity`
-  changes, all under the one lock; then it announces the change on a watch
-  channel every open stream holds a receiver of. It waits for no
-  subscriber and yields `Reached`, the number of open streams it was handed to.
-- `open()` takes its receiver and reads the state and its position under that
-  same lock, so the stream is handed exactly the changes after the state it opened
-  on. Its frames are `Opened(state)`, then `Changed(change)` for each later
-  change, in order.
-- A stream wakes on an announcement and reads, under the lock, the kept change
-  after its position. A subscriber more than `Capacity` changes behind finds
-  that change no longer kept and is handed `Lagged(state)`, the state as it then
-  stands, and goes on from its position. After a state at position `p` the
-  stream is handed only changes after `p`: none twice, none missing. No
-  subscriber is dropped for being slow, and none slows another or the Nexus.
-- `resize(capacity)`, on the mutable Publisher, sets the capacity and yields
-  `Reached`, the open streams it moved; a capacity below one is refused as
-  `create` refuses it, and the capacity stays. Every open stream follows it,
-  since all read the one set of kept changes: a stream whose backlog is within
-  the new capacity carries it over exactly, one further behind is handed
-  `Lagged` with the state as it stands when it next reads, and the position
-  rule keeps what follows exact.
-- When the Publisher is dropped each stream finishes after the changes still
-  kept for it; a subscription is one
-  exchange, and the serving side ends it with the exchange's `Delivery::End`.
+Each stream has a mailbox, written once here for every Nexus. A mailbox holds
+the newest of each output about a thing: one `Changed` of a session, one
+`Failed` of a session. What makes two outputs the same thing is the change's own
+`Superseding::supersedes`, declared in the Ethos and written by each Nexus for
+its change: it answers whether this change takes the place of that one. A
+mailbox has no capacity: it is bounded by the things there are.
 
-The position is never a wire value; the frames are `signal::Frame`.
+- `publish(change)` folds the change into the state with
+  `signal::Following::after`, then puts it into every live mailbox: the entry it
+  supersedes, if the mailbox holds one, is removed, and the change is pushed at
+  the end; the stream is woken. All of it is under one lock. It waits for no
+  subscriber and yields `Reached`, the number of open streams it was put in. A
+  stream whose subscriber has gone is dropped from the Publisher at this
+  publish.
+- `open()` registers a new mailbox and reads the state under that same lock, so
+  the stream is handed exactly the changes after the state it opened on. Its
+  frames are `Opened(state)`, then `Changed(change)` for each entry of the
+  mailbox, taken from the front: the order each newest arrived, as fast as the
+  subscriber reads. It never yields `Frame::Lagged`.
+- A slow subscriber misses what was between, never the newest; none is dropped
+  for being slow, and none slows another or the Nexus. A wake-up is a `Notify`
+  permit, so a change put in between a stream's look and its wait is not lost.
+- When the Publisher is dropped each stream finishes after the entries its
+  mailbox still holds; a subscription is one exchange, and the serving side
+  ends it with the exchange's `Delivery::End`.
 
-`State` and `Change` are `Clone` (a state is sent to a subscriber at open and
-at lag, a change once per subscriber) and `Send + Sync + 'static`, as the
-shared lock and the boxed stream require; those bounds are on the Publisher's
-implementations, not on the Ethos traits.
+`State` and `Change` are `Clone` (a state is sent to a subscriber at open, a
+change once per subscriber) and `Send + Sync + 'static`, as the shared lock and
+the boxed stream require, and `Change` bears `Superseding`; those bounds are on
+the Publisher's implementations, not on the Ethos traits.
 
 ## Shared serving
 

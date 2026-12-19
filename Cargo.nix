@@ -973,7 +973,7 @@ rec {
       };
       "nexus" = rec {
         crateName = "nexus";
-        version = "0.18.0";
+        version = "0.19.0";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/nexus; };
         dependencies = [
@@ -1110,7 +1110,7 @@ rec {
       };
       "nexus-serving" = rec {
         crateName = "nexus-serving";
-        version = "0.13.0";
+        version = "0.13.1";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/serving; };
         libName = "nexus_serving";

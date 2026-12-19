@@ -1,5 +1,35 @@
 # Upgrades
 
+## nexus 0.19.0, nexus-serving 0.13.1 — the subscriber's mailbox
+
+`Publisher<State, Change>` keeps its name and its one current state, read by
+`Subscribable::state`, but holds a mailbox for each open stream instead of a
+queue of kept changes with a capacity. A mailbox holds the newest of each
+output about a thing; a newer one of the same takes the older's place, at the
+end; the outputs are told in the order each newest arrived. No capacity: a slow
+subscriber misses what was between, never the newest. nexus-serving 0.13.1
+changes only its requirement on nexus; nexus-exchange and nexus-querying are
+untouched. No greeting moves: `Reached`, `Rejection` and `Unobserved` keep
+their digests.
+
+- **Breaking, in Rust:** `Capacity`, `CapacityRefusal` and
+  `Publishing::resize` are removed, with their exports. `Publishing::create`
+  takes the state alone and answers `Self`, not `Result<Self, CapacityRefusal>`.
+- **Breaking, in behaviour:** `Frame::Lagged` is no longer produced by a
+  `Publisher`; a stream is `Opened(state)`, then `Changed(change)` for each
+  mailbox entry. A subscriber that handles `Lagged` keeps the arm harmlessly.
+- **Breaking, in Rust:** the implementations of `Subscribable` and `Publishing`
+  require `Change: Superseding + Clone + Send + Sync + 'static`.
+- New: `Superseding`, in the Library, with
+  `supersedes<N: Borrow<Self>>(&self, other: N) -> bool`: whether this change is
+  the same output about the same thing as that one, so it takes its place.
+  Each Nexus writes it for its change, e.g. a `Changed` of session A
+  supersedes a `Changed` of session A, and not a `Failed` of session A.
+
+To upgrade: repin nexus 0.19.0 and nexus-serving 0.13.1 together; write
+`impl Superseding for` each change; call `Publisher::create(state)` without a
+capacity and delete every `resize`, `Capacity` and `CapacityRefusal`.
+
 ## nexus 0.18.0, nexus-exchange and nexus-querying 0.12.0, nexus-serving 0.13.0 — on Signal 18.0.0, translator 0.14.0 and Ethos Zero 52.0.1
 
 Every crate takes signal 18.0.0 (1ba7c85); nexus-exchange and nexus-serving

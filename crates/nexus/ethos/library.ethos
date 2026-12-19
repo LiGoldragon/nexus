@@ -6,9 +6,7 @@ Library
   :std:convert:[ AsRef Into ]
   :std:path:[ Path ]
   :core:primitive:[ str u64 ] ]
-[ Capacity.Integer
-  Reached.Integer
-  CapacityRefusal.[ Zero Negative ]
+[ Reached.Integer
   Rejection.[ Unadmitted Undecodable ]
   Unobserved.[
     Unsubmitted
@@ -22,10 +20,13 @@ Library
   Publishing.{ []
                [ State Change ]
                []
-               [ create:{ [ State Capacity ] [ Result<Self CapacityRefusal> ] }
+               [ create:{ [ State ] [ Self ] }
                  publish.{ [ Change ] [ Reached ] }
-                 resize!{ [ Capacity ] [ Result<Reached CapacityRefusal> ] }
                  open.[ Stream<State Change> ] ] }
+  Superseding.{ [ Sized ]            ; a change says whether it takes the place of another:
+                []                   ;   the same output about the same thing as that one
+                []
+                [ supersedes.{ [ Borrow<Self> ] [ Boolean ] } ] }
   Relocating.{ [ Sized ]             ; a move is declared by naming both ends of it
                []
                []
