@@ -15,12 +15,18 @@ authority the Nexus gives its caller's kernel credentials. `nexus` owns the stan
 ontology shared by every long-running Nexus while component repositories own
 their domain configuration, signal contracts, Sema records, and effects.
 
-Read the bootstrap from standard input with `Bootstrapped::<Bootstrap>::read`
-and validate the Nexus's startup configuration before calling `bind_listeners`.
-It binds meta and public together at startup, without waiting for a Configure,
-then writes one `NexusListening` Signal frame on the same connection. A bind
-failure sends no readiness reply. If the input was a file or a pipe, the
-failure to reply is reported and the Nexus still starts.
+Compile the Nexus's initial Matrix to a Signal file before startup. The
+daemon reads the bootstrap with `Bootstrapped::<Bootstrap>::read`, then
+`read_matrix::<Component, Matrix>` restores its typed Matrix from
+`<name>-matrix.signal` in the bootstrap place's state directory. If the
+archive cannot be restored, the child reports the refusal and ends without
+binding or replying. Otherwise `MatrixStartup::bind_listeners` binds both
+sockets without waiting for Configure, then writes one `NexusListening`
+Signal frame on the same connection. A failed bind sends no readiness
+reply. If the bootstrap input was a file or a pipe, the failure to reply
+is reported and the Nexus still starts. A setting absent in a restored
+Matrix does not postpone binding; an input that needs it is answered by
+the Nexus's own output.
 
 The first shared type is `ConfigurationState<C>`. A fresh Sema seeds it from
 the executable's built-in default. Ordinary Configure may update it while no

@@ -34,6 +34,13 @@ fn bootstrap_capacity() -> FrameCapacity {
 ///     startup.translator_acknowledged();
 /// }
 /// ```
+/// ```compile_fail
+/// use nexus_exchange::Named;
+/// use nexus_serving::{Bootstrap, Bootstrapped};
+/// fn skip_matrix<Component: Named>(startup: Bootstrapped<Bootstrap>) {
+///     let _ = startup.bind_listeners::<Component>();
+/// }
+/// ```
 #[must_use = "a decoded bootstrap must be used to start its member and report readiness"]
 pub struct Bootstrapped<Value> {
     value: Value,

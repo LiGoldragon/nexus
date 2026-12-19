@@ -126,7 +126,7 @@ consumer is a crate of its own:
   which a translator or a test greets and opens its one exchange on, for
   every exchange is one connection, dialed by the side that begins it;
   `ExchangeFollowing` reads that exchange's answers until its end.
-- `nexus-serving` is the daemon side. `Bootstrapped::bind_listeners` makes the
+- `nexus-serving` is the daemon side. `MatrixStartup::bind_listeners` makes the
   runtime directory its user's alone and binds both the meta and public
   sockets at startup, without waiting for a Configure; neither refuses a
   caller. The public socket
@@ -155,12 +155,20 @@ consumer is a crate of its own:
   `Bootstrap` is the one frame a Nexus starts with, written by the pair
   launcher: its `Place` and its `Admission`. It has no ancillary descriptor
   or readiness mark. `Bootstrapped::read` reads the frame and retains a local
-  duplicate of the input for the reply. The Nexus validates its startup
-  configuration before getting its `Listeners` through `bind_listeners`.
-  That call writes one `BootstrapReply::NexusListening` Signal frame on the
-  same connection only after both binds succeed. If the public bind fails,
-  the meta listener is dropped. A file or pipe is not a reply destination;
-  the failed reply is reported without stopping startup.
+  duplicate of the input for the reply. The Nexus's initial Matrix is
+  compiled before startup, outside the daemon. `Bootstrapped::read_matrix`
+  uses the component name and the bootstrap place to restore it once
+  through `MatrixKeeper`: check the digest, restore the value, and require
+  nothing after it. If the archive is refused, the child reports why and
+  ends, leaving the file as it was, with nothing bound or told.
+  A setting absent in a restored Matrix does not postpone binding; an
+  input that needs it is answered by the Nexus's own output.
+  `MatrixStartup::bind_listeners` returns the listeners, the restored
+  Matrix and its keeper, and
+  writes one `BootstrapReply::NexusListening` Signal frame on the bootstrap
+  connection only after both binds succeed. If the public bind fails, the
+  meta listener is dropped. A file or pipe is not a reply destination; the
+  failed reply is reported without stopping startup.
   The translator replies with `TranslatorAcknowledged` after its two
   listeners bind and its Listening is acknowledged. The Admission and both
   replies are outside every Nexus's public and meta contracts.

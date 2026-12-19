@@ -1,5 +1,18 @@
 # Upgrades
 
+## serving 0.13.11 — restore the Matrix before binding
+
+Replace direct `Bootstrapped::bind_listeners` with
+`Bootstrapped::read_matrix::<Component, Matrix>`, followed by
+`MatrixStartup::bind_listeners`. Put the precompiled, typed Signal file at
+`<name>-matrix.signal` in the bootstrap place's state directory. If the
+archive is refused, including when its value will not decode, report the
+path and the Signal file refusal and end without binding or replying.
+After binding, use the returned Matrix and keeper. An unset setting in a
+restored Matrix does not prevent startup; answer the input that needs it
+with the Nexus's own output.
+No bootstrap, reply or shared Matrix file format changes.
+
 ## serving 0.13.10 — both sockets bind at startup
 
 Validate the Nexus's startup configuration before calling

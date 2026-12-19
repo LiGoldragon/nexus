@@ -24,10 +24,14 @@
 //! the call, or unanswered. A Nexus waits for an outcome with no time of its
 //! own; the call's time is inside its emission. A Nexus starts from the one
 //! [`Bootstrap`] frame its pair launcher writes: its place and its admission.
-//! The Nexus reads it with [`Bootstrapped::read`], validates its startup
-//! configuration, and gets its listeners only from [`Bootstrapped::bind_listeners`].
-//! Once both binds succeed, that call writes one [`BootstrapReply`] on the
+//! The Nexus reads it with [`Bootstrapped::read`] and restores its typed
+//! Matrix with [`Bootstrapped::read_matrix`]. Only the resulting
+//! [`MatrixStartup`] can bind the listeners. Once both binds succeed,
+//! [`MatrixStartup::bind_listeners`] writes one [`BootstrapReply`] on the
 //! same connection, or reports why the reply could not be sent.
+//! A Matrix that does not restore prevents startup; a missing setting in
+//! a restored Matrix is answered by the Nexus's own output to the input
+//! that needs it.
 //!
 //! What a Nexus writes is its own bodies: [`MetaAnswering`] answers a meta
 //! query once or with a stream, [`PublicServing`] admits a public query and
@@ -51,6 +55,7 @@ mod listeners;
 mod meta;
 mod public;
 mod reach;
+mod startup;
 
 pub use asynchronous::{AsyncFrameReading, AsyncValueWriting};
 pub use bootstrap::{BootstrapSending, Bootstrapped, TranslatorBootstrapValue};
@@ -64,3 +69,4 @@ pub use nexus::{MetaQuery, MetaResponse, Rejection, Unobserved};
 pub use nexus_exchange::SocketPaths;
 pub use public::{ConnectionServing, PublicConnection, PublicServing, Reply};
 pub use reach::{RUNTIME_DIRECTORY_MODE, RuntimeDirectory};
+pub use startup::{ListeningNexus, MatrixReadRefusal, MatrixStartup};

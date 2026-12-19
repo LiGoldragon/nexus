@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use nexus_exchange::{
-    Admission, ComponentName, ComponentTitle, FrameDeadline, Named, RetryDelay, SocketPaths,
+    Admission, ComponentName, ComponentTitle, FrameDeadline, MatrixKeeper, MatrixPlacing, Named,
+    RetryDelay, SocketPaths,
 };
 use nexus_serving::{
     Bootstrap, BootstrapSending, Bootstrapped, Listeners, Listening, PeerAdmitting,
@@ -18,6 +19,7 @@ use nexus_serving::{
 };
 use shared_translator::Caller;
 use shared_translator::placement::{Place, PlaceName, Runtime, State};
+use signal::Handshake;
 
 const CHILD_SOCKET: &str = "NEXUS_TEST_CHILD_SOCKET";
 
@@ -65,6 +67,9 @@ fn place(runtime: &Path, state: &Path) -> Place {
 }
 
 fn bind(place: &Place) -> (Listeners<Probe>, UnixStream) {
+    MatrixKeeper::from(place.matrix_path(Probe::name()))
+        .write(&Handshake::of_source("matrix"))
+        .unwrap();
     let (mut sender, member) = UnixStream::pair().unwrap();
     sender
         .send_bootstrap(&Bootstrap {
@@ -77,8 +82,11 @@ fn bind(place: &Place) -> (Listeners<Probe>, UnixStream) {
         .unwrap();
     let listeners = Bootstrapped::<Bootstrap>::read(member)
         .unwrap()
-        .bind_listeners::<Probe>()
-        .unwrap();
+        .read_matrix::<Probe, Handshake>()
+        .unwrap()
+        .bind_listeners()
+        .unwrap()
+        .listeners;
     (listeners, sender)
 }
 

@@ -6,9 +6,8 @@ use std::os::unix::net::UnixStream;
 use nexus_exchange::lane::{PeerCalling, TransportError};
 use nexus_exchange::{AdmissionAccess, Named, RetryingAccept, SocketPaths, UnixAdmission};
 use shared_translator::Caller;
+use shared_translator::placement::Place;
 
-use crate::bootstrap::Bootstrapped;
-use crate::generated::Bootstrap;
 use crate::listener::{OwnedListener, SocketBinding};
 use crate::reach::RuntimeDirectory;
 
@@ -19,7 +18,7 @@ use crate::reach::RuntimeDirectory;
 ///
 /// ```compile_fail
 /// use nexus_exchange::{Named, UnixAdmission};
-/// use nexus_serving::{Listeners, Listening};
+/// use nexus_serving::Listeners;
 /// use shared_translator::placement::Place;
 /// fn skip_startup<Component: Named>(place: &Place, admission: UnixAdmission) {
 ///     let _ = Listeners::<Component>::bind(place, admission);
@@ -32,22 +31,13 @@ pub struct Listeners<Component> {
     admission: UnixAdmission,
 }
 
-impl Bootstrapped<Bootstrap> {
-    /// After the Nexus validates its startup configuration, binds both
-    /// listeners and writes one `NexusListening` reply to the bootstrap
-    /// sender. A bind failure sends no reply; an unavailable reply channel
-    /// is diagnosed without stopping startup.
-    pub fn bind_listeners<Component: Named>(self) -> io::Result<Listeners<Component>> {
-        let (bootstrap, reply) = self.into_parts();
-        let admission = UnixAdmission::try_from(&bootstrap.admission)
-            .map_err(|detail| io::Error::new(io::ErrorKind::InvalidInput, detail))?;
-        let place = &bootstrap.place;
+impl<Component: Named> Listeners<Component> {
+    pub(crate) fn bind(place: &Place, admission: UnixAdmission) -> io::Result<Self> {
         place.prepared()?;
         let paths = SocketPaths::<Component>::from(place);
         let meta = OwnedListener::bind(paths.meta.clone())?;
         let public = OwnedListener::bind(paths.public.clone())?;
-        reply.nexus_listening();
-        Ok(Listeners {
+        Ok(Self {
             paths,
             meta,
             public,
@@ -153,10 +143,13 @@ impl<Component: Named> Listeners<Component> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::BootstrapSending;
-    use nexus_exchange::{ComponentName, ComponentTitle, FrameDeadline, RetryDelay};
+    use crate::{Bootstrap, BootstrapSending, Bootstrapped};
+    use nexus_exchange::{
+        ComponentName, ComponentTitle, FrameDeadline, MatrixKeeper, MatrixPlacing, RetryDelay,
+    };
     use shared_translator::placement::{Place, PlaceName, Runtime, State};
     use shared_translator::{ProcessId, UserId};
+    use signal::Handshake;
 
     struct Source;
 
@@ -189,6 +182,9 @@ mod tests {
             runtime: Runtime(path.into()),
             state: State(path.into()),
         };
+        MatrixKeeper::from(place.matrix_path(Source::name()))
+            .write(&Handshake::of_source("matrix"))
+            .unwrap();
         let (mut sender, input) = UnixStream::pair().unwrap();
         sender
             .send_bootstrap(&Bootstrap {
@@ -201,8 +197,11 @@ mod tests {
             .unwrap();
         let listeners = Bootstrapped::<Bootstrap>::read(input)
             .unwrap()
-            .bind_listeners::<Source>()
-            .unwrap();
+            .read_matrix::<Source, Handshake>()
+            .unwrap()
+            .bind_listeners()
+            .unwrap()
+            .listeners;
         let _client = UnixStream::connect(&listeners.paths().public).unwrap();
         let accepted = listeners
             .accept_public_from(&Admission, |_| {
