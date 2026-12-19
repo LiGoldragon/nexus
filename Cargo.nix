@@ -372,14 +372,14 @@ rec {
       };
       "ethos-zero" = rec {
         crateName = "ethos-zero";
-        version = "41.0.0";
+        version = "52.0.1";
         edition = "2024";
         crateBin = [];
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/LiGoldragon/ethos-zero";
-          rev = "ab7a180db70193a0e6cd0a6e4467b49aab977e74";
-          sha256 = "1g3a22h1z564a09y9x4yj54avx2rnny3mzshm1n891m8lz5bwh37";
+          rev = "ffd49c26c51d53ac1fd7d0cab50c383ac4ac3405";
+          sha256 = "1304px9306jllmragg28p2vdr15xp0z5qlxf74qnwpqdhadk9mw9";
         };
         libName = "ethos_zero";
         dependencies = [
@@ -973,7 +973,7 @@ rec {
       };
       "nexus" = rec {
         crateName = "nexus";
-        version = "0.17.0";
+        version = "0.18.0";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/nexus; };
         dependencies = [
@@ -1038,7 +1038,7 @@ rec {
       };
       "nexus-exchange" = rec {
         crateName = "nexus-exchange";
-        version = "0.11.0";
+        version = "0.12.0";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/exchange; };
         libName = "nexus_exchange";
@@ -1085,7 +1085,7 @@ rec {
       };
       "nexus-querying" = rec {
         crateName = "nexus-querying";
-        version = "0.11.0";
+        version = "0.12.0";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/querying; };
         libName = "nexus_querying";
@@ -1110,7 +1110,7 @@ rec {
       };
       "nexus-serving" = rec {
         crateName = "nexus-serving";
-        version = "0.12.0";
+        version = "0.13.0";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/serving; };
         libName = "nexus_serving";
@@ -1743,14 +1743,14 @@ rec {
       };
       "signal" = rec {
         crateName = "signal";
-        version = "16.0.0";
+        version = "18.0.0";
         edition = "2024";
         links = "signal";
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/LiGoldragon/signal";
-          rev = "f8483cd7f8ad45ccf4067768bc8999a6b3ecfa6f";
-          sha256 = "14jj1y86y06ckm37z23xry3982mzqldxsrfvx9i1757n3fivm5j6";
+          rev = "1ba7c856c48da8bea78868ddb0026eea5d091a16";
+          sha256 = "1pk3dfanmj7jbpah9lw90m8ph50xmd0bnc739f6ypwp2pchn2vsf";
         };
         dependencies = [
           {
@@ -2267,14 +2267,14 @@ rec {
       };
       "translator" = rec {
         crateName = "translator";
-        version = "0.13.0";
+        version = "0.14.0";
         edition = "2021";
         crateBin = [];
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/LiGoldragon/translator";
-          rev = "ec4980317a06b2d0c2d3430e6d4f9e6dd47c7eb0";
-          sha256 = "1qq7h1swds5582zybnyj9rpvwvvrgg29ap5wxkhx4bmfs4vljpbk";
+          rev = "6c878ba8cc8ab7ae1de89b3a5dbd7a91f62cbcd1";
+          sha256 = "1fzsiam83jjvk2ws1q7lga9lm8iik4gza65m3dhvndygdb5w9d5s";
         };
         dependencies = [
           {

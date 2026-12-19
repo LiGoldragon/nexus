@@ -24,15 +24,15 @@ use nexus_exchange::{
     ValueWriting,
 };
 use signal::{
-    Conclusion, Contracted, Delivery, Dispatch, FrameCapacity, HandshakeReceipt, Restorable,
-    Signal, Signalizable,
+    Conclusion, Delivery, Dispatch, FrameCapacity, Greeting, HandshakeReceipt, Restorable, Signal,
+    Signalizable,
 };
 
 #[path = "generated/querying.rs"]
 mod generated;
 mod patience;
 
-pub use generated::{DIGEST, Querying, Remaining};
+pub use generated::{Querying, Remaining};
 pub use nexus_exchange::Opened;
 pub use patience::Patience;
 
@@ -52,7 +52,7 @@ pub struct QueryingConnection<Q, R> {
 /// `None` when it closed the connection between frames.
 impl<Q, R> Querying for QueryingConnection<Q, R>
 where
-    Q: Contracted,
+    Q: Greeting,
     Dispatch<Q>: Signalizable,
     R: rkyv::Archive,
     Delivery<R>: rkyv::Archive,

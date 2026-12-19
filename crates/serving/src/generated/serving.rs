@@ -72,7 +72,35 @@ pub trait BootstrapReading: Sized {
         Self: Sized;
 }
 #[rustfmt::skip]
-pub const DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-    ::signal::ContractDigest(-6427005571134662552i64),
-    &[::shared_translator::DIGEST, ::nexus_exchange::DIGEST, ::signal::DIGEST],
-);
+impl ::signal::Contracted for Closing {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(3591160769937889i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Continuation {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(6829500562051214477i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for InstanceId {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(-3899524225767675697i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for NexusBootstrap {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(4634836098642159037i64),
+        &[
+            <::shared_translator::Place as ::signal::Contracted>::CONTRACT_DIGEST,
+            <::nexus_exchange::Admission as ::signal::Contracted>::CONTRACT_DIGEST,
+            <::shared_translator::PeerIdentity as ::signal::Contracted>::CONTRACT_DIGEST,
+            <InstanceId as ::signal::Contracted>::CONTRACT_DIGEST,
+        ],
+    );
+}

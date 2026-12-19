@@ -13,6 +13,19 @@ pub struct ConfigurationState<Configuration> {
     pub meta_configure_occurred: bool,
 }
 
+/// The digest `ConfigurationState<Configuration>` bears: a fixed digest of its
+/// own declaration, `{ desired_configuration meta_configure_occurred }`,
+/// composed with the digest the `Configuration` it wraps bears, so a change
+/// in the wrapped configuration moves the state's digest.
+impl<Configuration: ::signal::Contracted> ::signal::Contracted
+    for ConfigurationState<Configuration>
+{
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(4275031977285621107i64),
+        &[Configuration::CONTRACT_DIGEST],
+    );
+}
+
 /// A refused standard configuration lifecycle transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigurationTransitionError {

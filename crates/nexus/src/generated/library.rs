@@ -155,7 +155,44 @@ pub trait ReadsKernelIdentity {
     ) -> alloc::string::String;
 }
 #[rustfmt::skip]
-pub const DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-    ::signal::ContractDigest(8612532792461282724i64),
-    &[],
-);
+impl ::signal::Contracted for Capacity {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(-2329649327531975098i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Reached {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(871215378035300938i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for CapacityRefusal {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(7570581448767274207i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Rejection {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(2193387504629122470i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Unobserved {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(-5254027738176316670i64),
+        &[<Rejection as ::signal::Contracted>::CONTRACT_DIGEST],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Applied {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(6591308129863247113i64),
+        &[],
+    );
+}

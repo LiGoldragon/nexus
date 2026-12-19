@@ -99,8 +99,8 @@ dependencies = [
 
 [[package]]
 name = "ethos-zero"
-version = "41.0.0"
-source = "git+https://github.com/LiGoldragon/ethos-zero?rev=ab7a180db70193a0e6cd0a6e4467b49aab977e74#ab7a180db70193a0e6cd0a6e4467b49aab977e74"
+version = "52.0.1"
+source = "git+https://github.com/LiGoldragon/ethos-zero?rev=ffd49c26c51d53ac1fd7d0cab50c383ac4ac3405#ffd49c26c51d53ac1fd7d0cab50c383ac4ac3405"
 dependencies = [
  "datom-codec",
  "fnv",
@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "nexus"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "datom-codec",
  "ethos-zero",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-exchange"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "datom-codec",
  "libc",
@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-querying"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "nexus-exchange",
  "rkyv",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-serving"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "datom-codec",
  "futures-channel",
@@ -500,8 +500,8 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "signal"
-version = "16.0.0"
-source = "git+https://github.com/LiGoldragon/signal?rev=f8483cd7f8ad45ccf4067768bc8999a6b3ecfa6f#f8483cd7f8ad45ccf4067768bc8999a6b3ecfa6f"
+version = "18.0.0"
+source = "git+https://github.com/LiGoldragon/signal?rev=1ba7c856c48da8bea78868ddb0026eea5d091a16#1ba7c856c48da8bea78868ddb0026eea5d091a16"
 dependencies = [
  "datom-codec",
  "futures-core",
@@ -661,8 +661,8 @@ dependencies = [
 
 [[package]]
 name = "translator"
-version = "0.13.0"
-source = "git+https://github.com/LiGoldragon/translator?rev=ec4980317a06b2d0c2d3430e6d4f9e6dd47c7eb0#ec4980317a06b2d0c2d3430e6d4f9e6dd47c7eb0"
+version = "0.14.0"
+source = "git+https://github.com/LiGoldragon/translator?rev=6c878ba8cc8ab7ae1de89b3a5dbd7a91f62cbcd1#6c878ba8cc8ab7ae1de89b3a5dbd7a91f62cbcd1"
 dependencies = [
  "datom-codec",
  "libc",

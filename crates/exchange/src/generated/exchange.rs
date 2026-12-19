@@ -304,7 +304,123 @@ const _: () = {
     let _ = assert_componentname_memorynaming::<ComponentName>;
 };
 #[rustfmt::skip]
-pub const DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-    ::signal::ContractDigest(-5413040740740407554i64),
-    &[::shared_translator::DIGEST, ::signal::DIGEST],
-);
+impl ::signal::Contracted for ComponentName {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(3675577143541616127i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for ComponentTitle {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(3913019446467502686i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for PublicNexusSocket {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(-8268386249551300722i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for MetaNexusSocket {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(2157524767640969686i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for PublicTranslatorSocket {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(8500722829909541331i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for MetaTranslatorSocket {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(2779883980116344219i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for SocketNames {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(7081558027893917677i64),
+        &[
+            <PublicNexusSocket as ::signal::Contracted>::CONTRACT_DIGEST,
+            <MetaNexusSocket as ::signal::Contracted>::CONTRACT_DIGEST,
+            <PublicTranslatorSocket as ::signal::Contracted>::CONTRACT_DIGEST,
+            <MetaTranslatorSocket as ::signal::Contracted>::CONTRACT_DIGEST,
+        ],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for MemoryFile {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(-2826512736506549744i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Lane {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(-6812459823411125559i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Kind {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(7914291666017110327i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for FrameDeadlineMilliseconds {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(6662415621601181745i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for FrameCapacityBytes {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(-2561265475076997178i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for RetryDelayMilliseconds {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(-1119749825639536757i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Admission {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(7842754587306991419i64),
+        &[
+            <FrameDeadlineMilliseconds as ::signal::Contracted>::CONTRACT_DIGEST,
+            <FrameCapacityBytes as ::signal::Contracted>::CONTRACT_DIGEST,
+            <RetryDelayMilliseconds as ::signal::Contracted>::CONTRACT_DIGEST,
+        ],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Unasked {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(-4945518804704840916i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for Opened {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(3725755749171009823i64),
+        &[],
+    );
+}

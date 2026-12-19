@@ -39,8 +39,3 @@ pub trait Querying: Sized {
         nexus_exchange::ExchangeError,
     >;
 }
-#[rustfmt::skip]
-pub const DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-    ::signal::ContractDigest(-4819851398240846098i64),
-    &[::nexus_exchange::DIGEST, ::signal::DIGEST],
-);

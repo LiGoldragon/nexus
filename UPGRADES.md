@@ -1,5 +1,30 @@
 # Upgrades
 
+## nexus 0.18.0, nexus-exchange and nexus-querying 0.12.0, nexus-serving 0.13.0 — on Signal 18.0.0, translator 0.14.0 and Ethos Zero 52.0.1
+
+Every crate takes signal 18.0.0 (1ba7c85); nexus-exchange and nexus-serving
+take translator 0.14.0 (6c878ba) as `shared-translator`; nexus builds against
+and the flake's `generated` checks run Ethos Zero 52.0.1 (ffd49c2). The four
+committed generated files are regenerated at it.
+
+- **Breaking, in Rust:** `nexus::DIGEST`, `nexus_exchange::DIGEST`,
+  `nexus_querying::DIGEST` and `nexus_serving::DIGEST` are removed, the
+  serving crate-root digest with them. Every generated type bears its own
+  `::signal::Contracted`, read as `Contracted::CONTRACT_DIGEST`.
+- **Breaking, in Rust:** the bounds that mean the greeting move from
+  `Contracted` to `Greeting`: `QueryingConnection<Q, R>` takes `Q: Greeting`,
+  and `PublicServing::Query` and `MetaAnswering::Query` are `Greeting + Send +
+  'static`. A Query that greets writes `impl Greeting` beside its `impl
+  Contracted`, with `GREETING` the digest it greeted with.
+- New: `ConfigurationState<Configuration>` bears `Contracted` when its
+  `Configuration` does: a fixed digest of its own, composed with
+  `Configuration::CONTRACT_DIGEST`.
+
+To upgrade: repin these crates together with signal 18.0.0, translator 0.14.0
+at 6c878ba and Ethos Zero 52.0.1 at ffd49c2; replace every read of a `DIGEST`
+with `Contracted::CONTRACT_DIGEST`; bound a query by `Greeting` where it
+greets.
+
 ## nexus 0.17.0, nexus-exchange and nexus-querying 0.11.0, nexus-serving 0.12.0 — on signal 16.0.0
 
 Every crate takes signal 16.0.0 (f8483cd), whose `DIGEST` is generated;

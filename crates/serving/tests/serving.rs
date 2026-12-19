@@ -19,7 +19,7 @@ use nexus_serving::{
 };
 use signal::{
     Conclusion, ContractDigest, Contracted, Delivery, ExchangeFault, FrameCapacity, FrameReading,
-    Handshake, HandshakeReceipt,
+    Greeting, Handshake, HandshakeReceipt,
 };
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq)]
@@ -39,6 +39,10 @@ impl Contracted for Query {
     const CONTRACT_DIGEST: ContractDigest =
         Handshake::of_source("Signal [] [ Count.Integer Follow Set.Integer ] [] []")
             .contract_digest;
+}
+
+impl Greeting for Query {
+    const GREETING: ContractDigest = <Query as Contracted>::CONTRACT_DIGEST;
 }
 
 struct Counter;
@@ -406,7 +410,7 @@ fn greeted_by(
 
 #[test]
 fn a_nexus_that_greets_with_another_contracts_digest_is_refused() {
-    let own = <Query as Contracted>::greeting().contract_digest;
+    let own = <Query as Greeting>::greeting().contract_digest;
     let other = ContractDigest(own.0.wrapping_add(1));
     match greeted_by(HandshakeReceipt::Greeted(other)) {
         Err(ExchangeError::GreetingRefused(HandshakeReceipt::ContractMismatch(refused))) => {
@@ -419,6 +423,6 @@ fn a_nexus_that_greets_with_another_contracts_digest_is_refused() {
 
 #[test]
 fn a_nexus_that_echoes_the_contracts_digest_settles_the_connection() {
-    let own = <Query as Contracted>::greeting().contract_digest;
+    let own = <Query as Greeting>::greeting().contract_digest;
     assert!(greeted_by(HandshakeReceipt::Greeted(own)).is_ok());
 }
