@@ -1,5 +1,13 @@
 # Upgrades
 
+## nexus 0.19.3 and serving 0.13.5 — Ethos Zero 52.0.3
+
+The flake and build dependency take Ethos Zero 52.0.3. The Nexus retains
+the hand-borne ConfigurationState digest from its Library declaration; the
+same digest is borne for every argument. Any consumer whose generated Matrix
+now reaches an applied head may have a different Matrix digest and owns that
+format upgrade.
+
 ## nexus 0.19.2, exchange 0.13.1, querying 0.12.2, serving 0.13.4
 
 - The library gets public caller credentials once, at accept. Serving takes

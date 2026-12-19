@@ -372,14 +372,14 @@ rec {
       };
       "ethos-zero" = rec {
         crateName = "ethos-zero";
-        version = "52.0.1";
+        version = "52.0.3";
         edition = "2024";
         crateBin = [];
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/LiGoldragon/ethos-zero";
-          rev = "ffd49c26c51d53ac1fd7d0cab50c383ac4ac3405";
-          sha256 = "1304px9306jllmragg28p2vdr15xp0z5qlxf74qnwpqdhadk9mw9";
+          rev = "81f12a02b8aca8e3fb5d0a8a2fccb91e3be22307";
+          sha256 = "09j127q89x7cbjgych95p6g6aq6fgyvdc3ihqnxfnlhhgj2nya0q";
         };
         libName = "ethos_zero";
         dependencies = [
@@ -973,7 +973,7 @@ rec {
       };
       "nexus" = rec {
         crateName = "nexus";
-        version = "0.19.2";
+        version = "0.19.3";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/nexus; };
         dependencies = [
@@ -1110,7 +1110,7 @@ rec {
       };
       "nexus-serving" = rec {
         crateName = "nexus-serving";
-        version = "0.13.4";
+        version = "0.13.5";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/serving; };
         libName = "nexus_serving";

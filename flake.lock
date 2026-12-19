@@ -87,17 +87,17 @@
         "protos": "protos_2"
       },
       "locked": {
-        "lastModified": 1797667841,
-        "narHash": "sha256-idc0m4INX24xOa5TXD64vYTctrhIvKdypVQaMFK/BIw=",
+        "lastModified": 1797712411,
+        "narHash": "sha256-GChvhXwQUuu6xTAO1rZ/zmBlnrklQeafXOz0hPARQSY=",
         "owner": "LiGoldragon",
         "repo": "ethos-zero",
-        "rev": "ffd49c26c51d53ac1fd7d0cab50c383ac4ac3405",
+        "rev": "81f12a02b8aca8e3fb5d0a8a2fccb91e3be22307",
         "type": "github"
       },
       "original": {
         "owner": "LiGoldragon",
         "repo": "ethos-zero",
-        "rev": "ffd49c26c51d53ac1fd7d0cab50c383ac4ac3405",
+        "rev": "81f12a02b8aca8e3fb5d0a8a2fccb91e3be22307",
         "type": "github"
       }
     },
