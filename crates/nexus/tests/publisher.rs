@@ -1,11 +1,11 @@
-//! The subscription publisher: a stream opens on the state as it stands, then
-//! tells the newest of each output about a thing in the order each newest
+//! The subscription publisher: a stream opens on the state its owner hands it,
+//! then tells the newest of each output about a thing in the order each newest
 //! arrived; a newer output of the same thing takes the older's place, at the
-//! end; no subscriber holds the publisher up.
+//! end; no subscriber holds the publisher up. The publisher keeps no state.
 
 use futures_util::StreamExt;
-use nexus::{Publisher, Publishing, Reached, Subscribable, Superseding};
-use signal::{Following, Frame};
+use nexus::{Publisher, Publishing, Reached, Superseding};
+use signal::Frame;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -47,30 +47,20 @@ impl Superseding for Output {
     }
 }
 
-/// A state that remembers every output folded into it.
+/// The state a Nexus keeps and hands to `open`: every output it has made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Ledger(Vec<Output>);
-
-impl Following for Ledger {
-    type Change = Output;
-
-    fn after(state: Self, change: Output) -> Self {
-        let mut entries = state.0;
-        entries.push(change);
-        Ledger(entries)
-    }
-}
 
 type Outputs = Publisher<Ledger, Output>;
 
 fn empty() -> Outputs {
-    Outputs::create(Ledger(Vec::new()))
+    Outputs::default()
 }
 
 #[tokio::test]
-async fn a_stream_opens_on_the_state() {
-    let publisher = Outputs::create(Ledger(vec![Output::changed('A', 0)]));
-    let mut stream = publisher.open();
+async fn a_stream_opens_on_the_state_it_is_given() {
+    let publisher = empty();
+    let mut stream = publisher.open(Ledger(vec![Output::changed('A', 0)]));
     assert_eq!(
         stream.next().await,
         Some(Frame::Opened(Ledger(vec![Output::changed('A', 0)])))
@@ -78,11 +68,15 @@ async fn a_stream_opens_on_the_state() {
 }
 
 #[tokio::test]
-async fn a_stream_opened_later_opens_on_the_folded_state_and_follows_from_there() {
+async fn nothing_published_before_the_open_reaches_the_stream_and_what_follows_does() {
     let publisher = empty();
-    publisher.publish(Output::changed('A', 1));
-    publisher.publish(Output::changed('B', 1));
-    let mut stream = publisher.open();
+    let mut ledger = Ledger(Vec::new());
+    for session in ['A', 'B'] {
+        ledger.0.push(Output::changed(session, 1));
+        publisher.publish(Output::changed(session, 1));
+    }
+    let mut stream = publisher.open(ledger.clone());
+    ledger.0.push(Output::changed('C', 1));
     publisher.publish(Output::changed('C', 1));
     assert_eq!(
         stream.next().await,
@@ -98,9 +92,21 @@ async fn a_stream_opened_later_opens_on_the_folded_state_and_follows_from_there(
 }
 
 #[tokio::test]
+async fn the_state_is_told_as_given_and_is_not_folded_with_the_changes() {
+    let publisher = empty();
+    let mut stream = publisher.open(Ledger(Vec::new()));
+    publisher.publish(Output::changed('A', 1));
+    assert_eq!(stream.next().await, Some(Frame::Opened(Ledger(Vec::new()))));
+    assert_eq!(
+        stream.next().await,
+        Some(Frame::Changed(Output::changed('A', 1)))
+    );
+}
+
+#[tokio::test]
 async fn changes_of_different_things_arrive_in_order() {
     let publisher = empty();
-    let mut stream = publisher.open();
+    let mut stream = publisher.open(Ledger(Vec::new()));
     for session in ['A', 'B', 'C'] {
         publisher.publish(Output::changed(session, 1));
     }
@@ -111,13 +117,12 @@ async fn changes_of_different_things_arrive_in_order() {
             Some(Frame::Changed(Output::changed(session, 1)))
         );
     }
-    assert_eq!(publisher.state().0.len(), 3);
 }
 
 #[tokio::test]
 async fn a_superseding_change_takes_the_older_ones_place_at_the_end() {
     let publisher = empty();
-    let mut stream = publisher.open();
+    let mut stream = publisher.open(Ledger(Vec::new()));
     publisher.publish(Output::changed('A', 1));
     publisher.publish(Output::changed('B', 1));
     publisher.publish(Output::changed('A', 2));
@@ -130,14 +135,12 @@ async fn a_superseding_change_takes_the_older_ones_place_at_the_end() {
         stream.next().await,
         Some(Frame::Changed(Output::changed('A', 2)))
     );
-    // The state keeps every change folded in, mailbox or none.
-    assert_eq!(publisher.state().0.len(), 3);
 }
 
 #[tokio::test]
 async fn a_changed_and_a_failed_of_the_same_thing_are_both_kept() {
     let publisher = empty();
-    let mut stream = publisher.open();
+    let mut stream = publisher.open(Ledger(Vec::new()));
     publisher.publish(Output::changed('A', 1));
     publisher.publish(Output::failed('A', 1));
     publisher.publish(Output::changed('A', 2));
@@ -160,7 +163,7 @@ async fn a_changed_and_a_failed_of_the_same_thing_are_both_kept() {
 #[tokio::test]
 async fn a_subscriber_that_reads_as_fast_as_changes_come_loses_nothing() {
     let publisher = empty();
-    let mut stream = publisher.open();
+    let mut stream = publisher.open(Ledger(Vec::new()));
     assert_eq!(stream.next().await, Some(Frame::Opened(Ledger(Vec::new()))));
     for number in 1..=100 {
         publisher.publish(Output::changed('A', number));
@@ -174,8 +177,8 @@ async fn a_subscriber_that_reads_as_fast_as_changes_come_loses_nothing() {
 #[tokio::test]
 async fn a_slow_subscriber_misses_what_was_between_never_the_newest() {
     let publisher = empty();
-    let mut slow = publisher.open();
-    let mut prompt = publisher.open();
+    let mut slow = publisher.open(Ledger(Vec::new()));
+    let mut prompt = publisher.open(Ledger(Vec::new()));
     assert_eq!(prompt.next().await, Some(Frame::Opened(Ledger(Vec::new()))));
     for number in 1..=100 {
         assert_eq!(publisher.publish(Output::changed('A', number)), Reached(2));
@@ -197,7 +200,7 @@ async fn a_slow_subscriber_misses_what_was_between_never_the_newest() {
 #[tokio::test]
 async fn a_waiting_stream_wakes_when_a_change_is_published() {
     let publisher = empty();
-    let mut stream = publisher.open();
+    let mut stream = publisher.open(Ledger(Vec::new()));
     assert_eq!(stream.next().await, Some(Frame::Opened(Ledger(Vec::new()))));
     let reading = tokio::spawn(async move { (stream.next().await, stream) });
     tokio::task::yield_now().await;
@@ -210,8 +213,8 @@ async fn a_waiting_stream_wakes_when_a_change_is_published() {
 fn publish_reaches_each_open_stream_and_drops_the_gone() {
     let publisher = empty();
     assert_eq!(publisher.publish(Output::changed('A', 1)), Reached(0));
-    let first = publisher.open();
-    let second = publisher.open();
+    let first = publisher.open(Ledger(Vec::new()));
+    let second = publisher.open(Ledger(Vec::new()));
     assert_eq!(publisher.publish(Output::changed('A', 2)), Reached(2));
     drop(first);
     assert_eq!(publisher.publish(Output::changed('A', 3)), Reached(1));
@@ -223,8 +226,8 @@ fn publish_reaches_each_open_stream_and_drops_the_gone() {
 #[tokio::test]
 async fn dropping_the_publisher_ends_each_stream_after_its_entries() {
     let publisher = empty();
-    let mut first = publisher.open();
-    let mut second = publisher.open();
+    let mut first = publisher.open(Ledger(Vec::new()));
+    let mut second = publisher.open(Ledger(Vec::new()));
     publisher.publish(Output::changed('A', 1));
     publisher.publish(Output::failed('B', 1));
     drop(publisher);

@@ -3,8 +3,9 @@
 //! Every Nexus serves an ordinary and a meta socket on `signal`'s exchange
 //! layer, and its translator speaks to it and to its clients in lane frames.
 //! What both sides share is here: the socket names a Nexus's name gives and
-//! their paths in a place, the Memory file its name gives in its place's
-//! state directory, the bootstrap admission its pair launcher hands
+//! their paths in a place, the Memory file and the Matrix file its name gives in its
+//! place's state directory, the public socket of a peer Nexus in the same
+//! place, the bootstrap admission its pair launcher hands
 //! both processes, the blocking frame helpers of the exchange layer and the
 //! lane framing.
 //!
@@ -20,6 +21,7 @@ mod exchange;
 #[path = "generated/exchange.rs"]
 mod generated;
 pub mod lane;
+mod matrix;
 mod memory;
 mod naming;
 mod paths;
@@ -30,10 +32,11 @@ pub use exchange::{
     ValueWriting,
 };
 pub use generated::{
-    Admission, ComponentName, ComponentTitle, FrameDeadline, Kind, Lane, MemoryFile, MemoryNaming,
-    MetaNexusSocket, MetaTranslatorSocket, Named, Opened, PublicNexusSocket,
-    PublicTranslatorSocket, RetryDelay, SocketNames, SocketNaming, Unasked,
+    Admission, ComponentName, ComponentTitle, FrameDeadline, Kind, Lane, MatrixFile, MatrixNaming,
+    MemoryFile, MemoryNaming, MetaNexusSocket, MetaTranslatorSocket, Named, Opened, PeerPlacing,
+    PublicNexusSocket, PublicTranslatorSocket, RetryDelay, SocketNames, SocketNaming, Unasked,
 };
+pub use matrix::{MatrixKeeper, MatrixPlacing};
 pub use memory::MemoryPlacing;
 pub use paths::SocketPaths;
 pub use shared_translator::unix::DeadlineStream;

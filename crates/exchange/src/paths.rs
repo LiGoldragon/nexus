@@ -6,7 +6,7 @@
 use std::marker::PhantomData;
 use std::path::PathBuf;
 
-use crate::generated::{Named, SocketNaming};
+use crate::generated::{ComponentName, Named, PeerPlacing, SocketNaming};
 use shared_translator::placement::Place;
 
 /// The paths of the Nexus `Component`'s sockets and its translator's.
@@ -23,7 +23,7 @@ impl<Component: Named> From<&Place> for SocketPaths<Component> {
         let directory = shared_translator::placement::runtime_path(place);
         let names = Component::name().socket_names();
         Self {
-            public: directory.join(names.public_nexus_socket.0),
+            public: place.peer_socket_path(Component::name()),
             meta: directory.join(names.meta_nexus_socket.0),
             translator: directory.join(names.public_translator_socket.0),
             meta_translator: directory.join(names.meta_translator_socket.0),
@@ -66,3 +66,13 @@ impl<Component> PartialEq for SocketPaths<Component> {
 }
 
 impl<Component> Eq for SocketPaths<Component> {}
+
+/// The public socket of a Nexus in a place: its name's public socket, in the
+/// place's runtime directory. A Nexus finds a peer's socket by the peer's
+/// name, brought in from the peer's own contract; no other path leads to one.
+impl PeerPlacing for Place {
+    fn peer_socket_path(&self, peer: ComponentName) -> PathBuf {
+        shared_translator::placement::runtime_path(self)
+            .join(peer.socket_names().public_nexus_socket.0)
+    }
+}

@@ -54,15 +54,16 @@ document grammar.
 ## Subscription publishing
 
 A Signal that answers with a stream (`Stream<State Change>` in its Ethos) is
-answered from a `Publisher<State, Change>`. The Publisher holds the one current
-published state; the owning actor reads it through `Subscribable::state` and
-keeps no second copy. It is generic over the state and change and its fields
-are its own, so it is the one hand-written type of this concern; every trait it
-bears and the `Reached` it speaks in are declared in `ethos/library.ethos` and
-generated. Its state bears `signal::Following`, declared in signal beside
-`Frame` and `Stream`, since the subscriber folds each `Changed` into its copy
-by the same fold; the bound `State: Following` is the assertion that a stream's
-state bears it.
+answered from a `Publisher<State, Change>`. The Nexus keeps its state itself,
+and `Subscribable::state` is borne by the Nexus that keeps it; the Publisher
+holds only the mailboxes and rebuilds no state. The answering side tells the
+state whole at `Subscribed`, as the Nexus keeps it, then each newest change.
+The Publisher is generic over the state and change and its fields are its own,
+so it is the one hand-written type of this concern; every trait it bears and
+the `Reached` it speaks in are declared in `ethos/library.ethos` and
+generated. `signal::Following`, declared in signal beside `Frame` and `Stream`,
+is the subscriber's: it folds each `Changed` into its copy, and the answering
+side uses it no more.
 
 Each stream has a mailbox, written once here for every Nexus. A mailbox holds
 the newest of each output about a thing: one `Changed` of a session, one
@@ -71,18 +72,19 @@ the newest of each output about a thing: one `Changed` of a session, one
 its change: it answers whether this change takes the place of that one. A
 mailbox has no capacity: it is bounded by the things there are.
 
-- `publish(change)` folds the change into the state with
-  `signal::Following::after`, then puts it into every live mailbox: the entry it
+- `publish(change)` puts the change into every live mailbox: the entry it
   supersedes, if the mailbox holds one, is removed, and the change is pushed at
-  the end; the stream is woken. All of it is under one lock. It waits for no
-  subscriber and yields `Reached`, the number of open streams it was put in. A
-  stream whose subscriber has gone is dropped from the Publisher at this
-  publish.
-- `open()` registers a new mailbox and reads the state under that same lock, so
-  the stream is handed exactly the changes after the state it opened on. Its
-  frames are `Opened(state)`, then `Changed(change)` for each entry of the
+  the end; the stream is woken. It waits for no subscriber and yields
+  `Reached`, the number of open streams it was put in. A stream whose
+  subscriber has gone is dropped from the Publisher at this publish.
+- `open(state)` registers a new mailbox. Its frames are `Opened(state)`, the
+  state as the Nexus handed it, then `Changed(change)` for each entry of the
   mailbox, taken from the front: the order each newest arrived, as fast as the
-  subscriber reads. It never yields `Frame::Lagged`.
+  subscriber reads.
+- The one owner of the state calls `open` and `publish` in its own order, under
+  its own lock or on its one thread: it reads the state and opens in one step,
+  it changes the state and publishes in one step. A change published after the
+  state was read is then in the mailbox, and none before it.
 - A slow subscriber misses what was between, never the newest; none is dropped
   for being slow, and none slows another or the Nexus. A wake-up is a `Notify`
   permit, so a change put in between a stream's look and its wait is not lost.
@@ -90,10 +92,10 @@ mailbox has no capacity: it is bounded by the things there are.
   mailbox still holds; a subscription is one exchange, and the serving side
   ends it with the exchange's `Delivery::End`.
 
-`State` and `Change` are `Clone` (a state is sent to a subscriber at open, a
-change once per subscriber) and `Send + Sync + 'static`, as the shared lock and
-the boxed stream require, and `Change` bears `Superseding`; those bounds are on
-the Publisher's implementations, not on the Ethos traits.
+`Change` is `Clone` (a change goes once per subscriber) and `Send + Sync +
+'static`, as the shared lock and the boxed stream require, and bears
+`Superseding`; `State` is `Send + 'static`. Those bounds are on the
+Publisher's implementation, not on the Ethos traits.
 
 ## Shared serving
 
@@ -103,7 +105,17 @@ consumer is a crate of its own:
 
 - `nexus-exchange` is what both sides of a socket share: the socket names a
   Nexus's `ComponentName` gives and its Memory file, `<name>.memory` in its
-  place's state directory (`MemoryPlacing::memory_path`), the bootstrap `Admission` a pair launcher
+  place's state directory (`MemoryPlacing::memory_path`); its Matrix file, the
+  one signal file `<name>-matrix.signal` in the same directory
+  (`MatrixNaming::matrix_file`, `MatrixPlacing::matrix_path`), which the
+  `MatrixKeeper` reads and writes through `signal::SignalFile`: a read refuses a
+  file whose digest is not the Matrix type's own, handing the
+  `SignalFileRefusal` back for the Nexus to report, and a write is whole,
+  through the `.next` sibling renamed into place; what follows the name is
+  written once, for every Nexus; the public socket of a peer in the same place,
+  `<runtime of the Place>/<peer>.sock`, by the peer's name brought in from its
+  contract (`PeerPlacing::peer_socket_path`), the one path to a peer; the
+  bootstrap `Admission` a pair launcher
   hands both processes, two times, `FrameDeadline` and `RetryDelay`, in
   milliseconds, and its checked `ValidAdmission`, the blocking half of
   `signal`'s exchange layer, the translator's lane frames, whose text

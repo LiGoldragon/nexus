@@ -15,6 +15,7 @@ Library
   SocketNames.{ PublicNexusSocket MetaNexusSocket
                 PublicTranslatorSocket MetaTranslatorSocket }
   MemoryFile.String                                    ; the Nexus's Memory, in its place's state directory
+  MatrixFile.String                                    ; the Nexus's Matrix, one signal file in its place's state directory
   Lane.[ PublicText MetaText EmissionSignal ]
   Kind.[ Request Answered Failed Ended ]                ; a text answer ends Ended or Failed
   FrameDeadline.Integer                                ; milliseconds a frame once begun may take
@@ -30,8 +31,11 @@ Library
           title:[ ComponentTitle ] ]
   SocketNaming.[ socket_names.[ SocketNames ] ]
   MemoryNaming.[ memory_file.[ MemoryFile ] ]
+  MatrixNaming.[ matrix_file.[ MatrixFile ] ]
   PeerCalling.[ peer_caller.[ Result<Caller TransportError> ] ]  ; a stream's peer, by SO_PEERCRED
   MemoryPlacing.[ memory_path.{ [ ComponentName ] [ PathBuf ] } ]  ; the Memory file of the Nexus named, in the place's state directory
+  MatrixPlacing.[ matrix_path.{ [ ComponentName ] [ PathBuf ] } ]  ; the Matrix file of the Nexus named, in the place's state directory
+  PeerPlacing.[ peer_socket_path.{ [ ComponentName ] [ PathBuf ] } ]  ; the public socket of the Nexus named, in the place's runtime directory
   EndingFrameReading.[ read_frame_or_end!{ [ Into<FrameCapacity> ]  ; one whole Signal frame, within the capacity;
                                            [ Result<Option<FrameBody> FrameError> ] } ]  ;   None: the peer closed between frames
   IdleFrameReading.[ read_frame_after_idle.{ [ Into<Duration> Into<FrameCapacity> ]  ; an unbounded wait for the first byte,
@@ -41,4 +45,4 @@ Library
                                   [ Result<Frame TransportError> ] } ]
   IdleLaneReading.[ read_lane_frame_after_idle:{ [ Self Into<Duration> Into<usize> ]  ; the stream, the progress timeout, the admission limit
                                                  [ Result<Option<Frame> TransportError> ] } ] ]
-[ ComponentName.[ SocketNaming MemoryNaming ] ]        ; associations
+[ ComponentName.[ SocketNaming MemoryNaming MatrixNaming ] ]        ; associations

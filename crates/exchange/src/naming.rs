@@ -1,8 +1,8 @@
-//! A Nexus's sockets and its Memory are named after the Nexus.
+//! A Nexus's sockets, its Memory and its Matrix are named after the Nexus.
 
 use crate::generated::{
-    ComponentName, MemoryFile, MemoryNaming, MetaNexusSocket, MetaTranslatorSocket,
-    PublicNexusSocket, PublicTranslatorSocket, SocketNames, SocketNaming,
+    ComponentName, MatrixFile, MatrixNaming, MemoryFile, MemoryNaming, MetaNexusSocket,
+    MetaTranslatorSocket, PublicNexusSocket, PublicTranslatorSocket, SocketNames, SocketNaming,
 };
 
 impl SocketNaming for ComponentName {
@@ -24,5 +24,13 @@ impl MemoryNaming for ComponentName {
     /// `<name>.memory`, the file a Nexus keeps its Memory in.
     fn memory_file(&self) -> MemoryFile {
         MemoryFile(format!("{}.memory", self.0))
+    }
+}
+
+impl MatrixNaming for ComponentName {
+    /// `<name>-matrix.signal`, the one signal file a Nexus keeps its Matrix
+    /// in. What follows the name is written here once, for every Nexus.
+    fn matrix_file(&self) -> MatrixFile {
+        MatrixFile(format!("{}-matrix.signal", self.0))
     }
 }

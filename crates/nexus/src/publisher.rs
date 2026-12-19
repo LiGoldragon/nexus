@@ -1,12 +1,18 @@
-//! The subscription publisher: one current state, and a mailbox for each
-//! stream that follows it.
+//! The subscription publisher: a mailbox for each stream that follows a state
+//! its owner keeps.
 //!
-//! A Nexus that answers a subscription holds its state in a [`Publisher`] and
-//! reads it from there; it keeps no second copy. Each change it makes is
-//! published: folded into the state with [`Following::after`], the fold
-//! [`signal`] declares for every subscription state, and put into the mailbox
-//! of every open stream. A stream opens on the state as it stands, then
-//! carries what its mailbox holds.
+//! A Nexus that answers a subscription keeps its state itself, and it holds a
+//! [`Publisher`] beside it. The Publisher keeps no state and folds none: it
+//! holds only the mailboxes. Each change the Nexus makes it publishes, and
+//! the Publisher puts it into the mailbox of every open stream. A stream
+//! opens on the state the Nexus hands [`Publishing::open`], told whole as
+//! `Opened`, then carries what its mailbox holds.
+//!
+//! The one owner of the state calls `open` and `publish` in its own order,
+//! under its own lock or on its one thread: it reads the state and opens in
+//! one step, and it changes the state and publishes in one step. A change
+//! published after the state was read is then in the mailbox, and none
+//! before it.
 //!
 //! A mailbox holds the newest of each output about a thing: a change that
 //! [`Superseding::supersedes`] one the mailbox holds takes its place, at the
@@ -21,34 +27,26 @@
 //!
 //! The Publisher's fields are its own and it is generic over its state and
 //! change, so it is written here by hand; every trait it bears, and the
-//! [`Reached`] it speaks in, are declared in `ethos/library.ethos`. The bound
-//! `State: Following` asserts that the state a [`signal::Stream`] carries
-//! bears signal's [`Following`].
+//! [`Reached`] it speaks in, are declared in `ethos/library.ethos`.
 
 use std::collections::VecDeque;
+use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use futures_util::stream::{self, StreamExt};
-use signal::{Following, Frame};
+use signal::Frame;
 use tokio::sync::Notify;
 
-use crate::generated::{Publishing, Reached, Subscribable, Superseding};
+use crate::generated::{Publishing, Reached, Superseding};
 
-/// The one current published state of a subscription, and the mailbox of
-/// each open stream.
+/// The mailbox of each open stream of a subscription to a state of type
+/// `State`, whose changes are of type `Change`. It holds no state.
 pub struct Publisher<State, Change> {
-    published: Mutex<Published<State, Change>>,
-}
-
-/// What publishing and opening take at once, under one lock: the state, and
-/// the mailboxes of the streams open when it was last published to.
-struct Published<State, Change> {
-    /// Empty only while a change is being folded in.
-    state: Option<State>,
     /// A stream holds its mailbox; one whose stream has gone cannot be
     /// upgraded and is dropped at the next publish.
-    mailboxes: Vec<Weak<Mailbox<Change>>>,
+    mailboxes: Mutex<Vec<Weak<Mailbox<Change>>>>,
+    state: PhantomData<fn() -> State>,
 }
 
 /// The newest of each output a subscriber has not yet read, and what wakes
@@ -65,15 +63,6 @@ struct Held<Change> {
     entries: VecDeque<Change>,
     /// The Publisher is gone: nothing more will arrive.
     closed: bool,
-}
-
-/// The published state, locked against publishing until the guard is dropped.
-fn hold<State, Change>(
-    published: &Mutex<Published<State, Change>>,
-) -> MutexGuard<'_, Published<State, Change>> {
-    published
-        .lock()
-        .expect("a publisher's state is poisoned only by a fold that panicked")
 }
 
 impl<Change> Mailbox<Change> {
@@ -145,72 +134,52 @@ impl<Change> Cursor<Change> {
     }
 }
 
-impl<State: Clone, Change> Published<State, Change> {
-    /// A copy of the state as it stands.
-    fn standing(&self) -> State {
-        self.state
-            .clone()
-            .expect("a publisher's state is taken only while a change is folded in")
+impl<State, Change> Publisher<State, Change> {
+    /// The mailboxes, locked against publishing and opening until the guard
+    /// is dropped.
+    fn hold(&self) -> MutexGuard<'_, Vec<Weak<Mailbox<Change>>>> {
+        self.mailboxes
+            .lock()
+            .expect("a publisher's mailboxes are poisoned only by a holder that panicked")
+    }
+}
+
+impl<State, Change> Default for Publisher<State, Change> {
+    /// A publisher with no stream open.
+    fn default() -> Self {
+        Self {
+            mailboxes: Mutex::new(Vec::new()),
+            state: PhantomData,
+        }
     }
 }
 
 impl<State, Change> Drop for Publisher<State, Change> {
     /// Each stream finishes after the entries its mailbox still holds.
     fn drop(&mut self) {
-        let published = self
-            .published
+        let mailboxes = self
+            .mailboxes
             .get_mut()
-            .expect("a publisher's state is poisoned only by a fold that panicked");
-        for mailbox in published.mailboxes.iter().filter_map(Weak::upgrade) {
+            .expect("a publisher's mailboxes are poisoned only by a holder that panicked");
+        for mailbox in mailboxes.iter().filter_map(Weak::upgrade) {
             mailbox.close();
         }
     }
 }
 
-impl<State, Change> Subscribable for Publisher<State, Change>
-where
-    State: Following<Change = Change> + Clone + Send + Sync + 'static,
-    Change: Superseding + Clone + Send + Sync + 'static,
-{
-    type State = State;
-    type Change = Change;
-
-    fn state(&self) -> State {
-        hold(&self.published).standing()
-    }
-}
-
 impl<State, Change> Publishing for Publisher<State, Change>
 where
-    State: Following<Change = Change> + Clone + Send + Sync + 'static,
+    State: Send + 'static,
     Change: Superseding + Clone + Send + Sync + 'static,
 {
     type State = State;
     type Change = Change;
 
-    /// A publisher of `state`, with no stream open.
-    fn create(state: State) -> Self {
-        Self {
-            published: Mutex::new(Published {
-                state: Some(state),
-                mailboxes: Vec::new(),
-            }),
-        }
-    }
-
-    /// Folds the change into the state and puts it into every live mailbox,
-    /// under the one lock a stream opens under, so a stream is handed exactly
-    /// the changes after the state it opened on; it wakes each stream and
-    /// drops each whose subscriber has gone. It waits for no subscriber.
+    /// Puts the change into every live mailbox, wakes each stream and drops
+    /// each whose subscriber has gone. It waits for no subscriber.
     fn publish(&self, change: Change) -> Reached {
-        let mut published = hold(&self.published);
-        let state = published
-            .state
-            .take()
-            .expect("a publisher's state is taken only while a change is folded in");
-        published.state = Some(State::after(state, change.clone()));
         let mut reached = 0_i64;
-        published.mailboxes.retain(|mailbox| {
+        self.hold().retain(|mailbox| {
             let Some(mailbox) = mailbox.upgrade() else {
                 return false;
             };
@@ -221,16 +190,12 @@ where
         Reached(reached)
     }
 
-    fn open(&self) -> signal::Stream<State, Change> {
-        // The mailbox is registered and the state read under the lock publish
-        // keeps under, so the stream follows from exactly that state.
-        let (cursor, state) = {
-            let mut published = hold(&self.published);
-            let mailbox = Arc::new(Mailbox::empty());
-            published.mailboxes.push(Arc::downgrade(&mailbox));
-            (Cursor { mailbox }, published.standing())
-        };
-        let following = stream::unfold(cursor, Cursor::advance::<State>);
+    /// A stream that opens on `state`, as the owner keeps it, and then
+    /// carries each change published after this call.
+    fn open(&self, state: State) -> signal::Stream<State, Change> {
+        let mailbox = Arc::new(Mailbox::empty());
+        self.hold().push(Arc::downgrade(&mailbox));
+        let following = stream::unfold(Cursor { mailbox }, Cursor::advance::<State>);
         let frames: Pin<Box<dyn stream::Stream<Item = Frame<State, Change>> + Send>> =
             Box::pin(stream::iter([Frame::Opened(state)]).chain(following));
         signal::Stream::from(frames)

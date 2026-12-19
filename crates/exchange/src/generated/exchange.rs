@@ -146,6 +146,24 @@ impl datom_codec::Keying for MemoryFile {
     }
 }
 #[rustfmt::skip]
+#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "datom",
+    derive(datom_codec::Datomizable, datom_codec::Compositional)
+)]
+#[rkyv(derive(PartialEq, Eq, PartialOrd, Ord))]
+pub struct MatrixFile(pub alloc::string::String);
+#[cfg(feature = "datom")]
+#[rustfmt::skip]
+impl datom_codec::Keying for MatrixFile {
+    fn as_word(&self) -> &str {
+        datom_codec::Keying::as_word(&self.0)
+    }
+    fn from_word(word: &str) -> Self {
+        Self(datom_codec::Keying::from_word(word))
+    }
+}
+#[rustfmt::skip]
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(
     feature = "datom",
@@ -226,6 +244,10 @@ pub trait MemoryNaming {
     fn memory_file(&self) -> MemoryFile;
 }
 #[rustfmt::skip]
+pub trait MatrixNaming {
+    fn matrix_file(&self) -> MatrixFile;
+}
+#[rustfmt::skip]
 pub trait PeerCalling {
     fn peer_caller(
         &self,
@@ -234,6 +256,14 @@ pub trait PeerCalling {
 #[rustfmt::skip]
 pub trait MemoryPlacing {
     fn memory_path(&self, input: ComponentName) -> std::path::PathBuf;
+}
+#[rustfmt::skip]
+pub trait MatrixPlacing {
+    fn matrix_path(&self, input: ComponentName) -> std::path::PathBuf;
+}
+#[rustfmt::skip]
+pub trait PeerPlacing {
+    fn peer_socket_path(&self, input: ComponentName) -> std::path::PathBuf;
 }
 #[rustfmt::skip]
 pub trait EndingFrameReading {
@@ -294,6 +324,8 @@ const _: () = {
     let _ = assert_componentname_socketnaming::<ComponentName>;
     fn assert_componentname_memorynaming<T: MemoryNaming>() {}
     let _ = assert_componentname_memorynaming::<ComponentName>;
+    fn assert_componentname_matrixnaming<T: MatrixNaming>() {}
+    let _ = assert_componentname_matrixnaming::<ComponentName>;
 };
 #[rustfmt::skip]
 impl ::signal::Contracted for ComponentName {
@@ -353,6 +385,13 @@ impl ::signal::Contracted for SocketNames {
 impl ::signal::Contracted for MemoryFile {
     const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
         ::signal::ContractDigest(-2826512736506549744i64),
+        &[],
+    );
+}
+#[rustfmt::skip]
+impl ::signal::Contracted for MatrixFile {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
+        ::signal::ContractDigest(6203310015640858342i64),
         &[],
     );
 }

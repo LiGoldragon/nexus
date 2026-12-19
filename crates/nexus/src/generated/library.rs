@@ -52,11 +52,8 @@ pub trait Subscribable {
 pub trait Publishing {
     type State;
     type Change;
-    fn create(input: Self::State) -> Self
-    where
-        Self: Sized;
     fn publish(&self, input: Self::Change) -> Reached;
-    fn open(&self) -> signal::Stream<Self::State, Self::Change>;
+    fn open(&self, input: Self::State) -> signal::Stream<Self::State, Self::Change>;
 }
 #[rustfmt::skip]
 pub trait Superseding: Sized {

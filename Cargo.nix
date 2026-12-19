@@ -973,7 +973,7 @@ rec {
       };
       "nexus" = rec {
         crateName = "nexus";
-        version = "0.19.0";
+        version = "0.19.1";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/nexus; };
         dependencies = [
@@ -1038,7 +1038,7 @@ rec {
       };
       "nexus-exchange" = rec {
         crateName = "nexus-exchange";
-        version = "0.12.1";
+        version = "0.13.0";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/exchange; };
         libName = "nexus_exchange";
@@ -1085,7 +1085,7 @@ rec {
       };
       "nexus-querying" = rec {
         crateName = "nexus-querying";
-        version = "0.12.0";
+        version = "0.12.1";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/querying; };
         libName = "nexus_querying";
@@ -1110,7 +1110,7 @@ rec {
       };
       "nexus-serving" = rec {
         crateName = "nexus-serving";
-        version = "0.13.2";
+        version = "0.13.3";
         edition = "2024";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/serving; };
         libName = "nexus_serving";
@@ -1743,14 +1743,14 @@ rec {
       };
       "signal" = rec {
         crateName = "signal";
-        version = "18.0.0";
+        version = "18.1.1";
         edition = "2024";
         links = "signal";
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/LiGoldragon/signal";
-          rev = "1ba7c856c48da8bea78868ddb0026eea5d091a16";
-          sha256 = "1pk3dfanmj7jbpah9lw90m8ph50xmd0bnc739f6ypwp2pchn2vsf";
+          rev = "646e2a6d72518fd2e7e0cff709086c8a40cbf55e";
+          sha256 = "1ssyz0vzc9l67nss95nbqkxv8lwjgb6argqbgmlrx2lj6nz9lvjf";
         };
         dependencies = [
           {
@@ -2267,14 +2267,14 @@ rec {
       };
       "translator" = rec {
         crateName = "translator";
-        version = "0.14.0";
+        version = "0.14.2";
         edition = "2021";
         crateBin = [];
         workspace_member = null;
         src = pkgs.fetchgit {
           url = "https://github.com/LiGoldragon/translator";
-          rev = "6c878ba8cc8ab7ae1de89b3a5dbd7a91f62cbcd1";
-          sha256 = "1fzsiam83jjvk2ws1q7lga9lm8iik4gza65m3dhvndygdb5w9d5s";
+          rev = "74b3d64a1f31715070ffe0c8ff9fc480a453da92";
+          sha256 = "0vz1gmmsws243yhvprz2gdaabg0kgm1yycwr2ra0cr5vrh6rrjxq";
         };
         dependencies = [
           {

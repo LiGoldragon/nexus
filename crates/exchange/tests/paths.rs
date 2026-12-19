@@ -4,7 +4,9 @@
 
 use std::path::Path;
 
-use nexus_exchange::{ComponentName, ComponentTitle, MemoryPlacing, Named, SocketPaths};
+use nexus_exchange::{
+    ComponentName, ComponentTitle, MemoryPlacing, Named, PeerPlacing, SocketPaths,
+};
 use shared_translator::placement::{Place, PlaceName, Runtime, State};
 
 struct Probe;
@@ -47,5 +49,22 @@ fn the_memory_file_is_named_after_the_nexus_in_its_state_directory() {
     assert_eq!(
         place.memory_path(Probe::name()),
         Path::new("/home/probe/.local/state/nexus/probe/probe.memory")
+    );
+}
+
+#[test]
+fn a_peers_socket_is_its_name_in_the_runtime_of_the_place() {
+    let place = Place {
+        place_name: PlaceName("probe".into()),
+        runtime: Runtime("/run/user/1000/nexus/probe".into()),
+        state: State("/home/probe/.local/state/nexus/probe".into()),
+    };
+    assert_eq!(
+        place.peer_socket_path(ComponentName("capsule".into())),
+        Path::new("/run/user/1000/nexus/probe/capsule.sock")
+    );
+    assert_eq!(
+        place.peer_socket_path(Probe::name()),
+        SocketPaths::<Probe>::from(&place).public
     );
 }

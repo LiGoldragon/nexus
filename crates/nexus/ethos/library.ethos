@@ -13,16 +13,15 @@ Library
     Rejected.Rejection
     Unanswered ]
   Applied.{} ]                       ; an ordinary Configure that took effect
-[ Subscribable.{ []
+[ Subscribable.{ []                  ; borne by the Nexus that keeps the state, not by the Publisher
                  [ State Change ]
                  []
                  [ state.[ State ] ] }
   Publishing.{ []
                [ State Change ]
                []
-               [ create:{ [ State ] [ Self ] }
-                 publish.{ [ Change ] [ Reached ] }
-                 open.[ Stream<State Change> ] ] }
+               [ publish.{ [ Change ] [ Reached ] }  ; into every open stream's mailbox
+                 open.{ [ State ] [ Stream<State Change> ] } ] }  ; a stream opening on the state its owner keeps
   Superseding.{ [ Sized ]            ; a change says whether it takes the place of another:
                 []                   ;   the same output about the same thing as that one
                 []

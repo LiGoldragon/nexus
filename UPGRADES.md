@@ -1,5 +1,93 @@
 # Upgrades
 
+## nexus-exchange 0.13.0, nexus 0.19.1, nexus-serving 0.13.3, nexus-querying 0.12.1 — the Matrix file, a peer found, and a Publisher that holds no state
+
+Every crate moves from signal 18.0.0 (1ba7c85) to signal 18.1.1
+(646e2a6d72518fd2e7e0cff709086c8a40cbf55e), which adds `signal::SignalFile`,
+`SignalFileReading`, `SignalFileWriting` and `SignalFileRefusal` and removes
+`Frame::Lagged` and `ExchangeFault::Lagged`. nexus-exchange and nexus-serving
+move `shared-translator` from translator 0.14.0 (6c878ba) to translator 0.14.2
+(74b3d64a1f31715070ffe0c8ff9fc480a453da92), the root crate on that signal;
+its API is 0.14.1's. Ethos Zero stays 52.0.1 (ffd49c2). nexus-exchange moves a
+subversion, 0.12.1 to 0.13.0, because it defines the Matrix file's format; the
+others are revisions: nexus 0.19.0 to 0.19.1, nexus-serving 0.13.2 to 0.13.3,
+nexus-querying 0.12.0 to 0.12.1 (a repin).
+
+Pins:
+
+| | Before | After |
+|---|---|---|
+| signal | 18.0.0, 1ba7c856c48da8bea78868ddb0026eea5d091a16 | 18.1.1, 646e2a6d72518fd2e7e0cff709086c8a40cbf55e |
+| translator (`shared-translator`) | 0.14.0, 6c878ba8cc8ab7ae1de89b3a5dbd7a91f62cbcd1 | 0.14.2, 74b3d64a1f31715070ffe0c8ff9fc480a453da92 |
+| Ethos Zero | 52.0.1, ffd49c26c51d53ac1fd7d0cab50c383ac4ac3405 | unchanged |
+
+Greetings (`Contracted::CONTRACT_DIGEST`) that moved: none moved. One is new,
+`nexus_exchange::MatrixFile`: 6203310015640858342. The digest of
+`ComponentName` and of every other type is as before. A contract whose
+greeting reaches a signal type that changed with signal 18.1.1 moves with it;
+this repository declares none that does.
+
+`ConfigurationState<Configuration>`'s hand-borne digest moves, from a bare
+number composed with `Configuration::CONTRACT_DIGEST` to the digest of its
+written source, the one type of a Library as a generated declaration is
+digested (notion applied-type-digest 0.2.0, A digest borne by hand):
+`Handshake::of_source("Library\n[]\n[ ConfigurationState<Configuration>.{
+Configuration Boolean } ]\n")`, -6747489772880741291 for every argument. Its
+bound `Configuration: Contracted` goes.
+
+What goes:
+
+- Every arm and doc on `Lagged`: nothing in these crates produced or matched it,
+  and signal no longer has it.
+- The Publisher's state and its fold: `Publisher` no longer holds the state, no
+  longer bears `Subscribable`, and no longer folds a change into it with
+  `signal::Following::after`. The bound `State: Following` goes with them.
+  `Publishing::create` goes; `Publisher` is `Default`.
+
+What is new:
+
+- `nexus::Publishing::open(&self, state: State) -> signal::Stream<State,
+  Change>` takes the state the Nexus keeps and opens the stream on it,
+  `Opened(state)`, then each newest change. The one owner of the state calls
+  `open` and `publish` in its own order, so a change published after the state
+  was read is in the mailbox, and none before it. `publish(change) -> Reached`
+  is as before. `Subscribable::state` stays in the Library, borne by the Nexus
+  that keeps the state. The impl bounds: `State: Send + 'static`,
+  `Change: Superseding + Clone + Send + Sync + 'static`.
+- The Matrix file, in nexus-exchange: one signal file in the place's state
+  directory, `<name>-matrix.signal`, the ending written once in
+  `MatrixNaming::matrix_file` for every Nexus. New names:
+  `MatrixFile` (generated, `String`), `MatrixNaming::matrix_file`,
+  `MatrixPlacing::matrix_path(&Place, ComponentName) -> PathBuf`, and
+  `MatrixKeeper`: `MatrixKeeper::from(PathBuf)`, `path()`,
+  `read::<Matrix>()` and `write(&Matrix)`, through `signal::SignalFile`. A read
+  refuses a file whose digest is not the Matrix type's own and hands back the
+  `SignalFileRefusal` (`Foreign { found }`, or `Unreadable` for an absent file)
+  for the Nexus to report; that the Nexus does not start is its own decision.
+  A write is whole, to `<file>.next`, then renamed into place. `<name>.memory`
+  is unchanged.
+- A peer, found, in nexus-exchange: `PeerPlacing::peer_socket_path(&Place,
+  ComponentName) -> PathBuf`, `<runtime of the Place>/<peer>.sock` by the
+  peer's name brought in from its contract. `SocketPaths::public` is now this
+  path, so the public socket's path is made in one place.
+
+How each consumer upgrades:
+
+- Each Nexus that matches `Lagged` drops the arm; signal 18.1.1 has no such
+  variant, and it was no longer produced since nexus 0.19.0.
+- Each Nexus that used `Publisher::create(state)` keeps its state itself, builds
+  the Publisher with `Publisher::default()`, and passes the state to
+  `open(state)`. It folds each change into its own state, and calls `publish`
+  with that change, in one step under its own lock or on its one thread; it
+  reads the state and calls `open` in one step. It implements `Subscribable`
+  itself if it uses `state`.
+- A Nexus that kept a Matrix of its own in another file adopts `MatrixKeeper`
+  at `place.matrix_path(Component::name())` when it moves its Matrix to a
+  signal file, in its own subversion with the upgrade from its old file.
+- A Nexus that dialed a peer by a path of its own dials
+  `place.peer_socket_path(peer_name)`, the name taken from the peer's contract.
+- Repin signal, translator and the four crates together.
+
 ## nexus-exchange 0.12.1 and nexus-serving 0.13.2 — the start, the bounds and the reach of a Nexus
 
 The Bootstrap a Nexus starts with is `{ Place Admission }`; the Admission is two

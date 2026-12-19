@@ -13,17 +13,16 @@ pub struct ConfigurationState<Configuration> {
     pub meta_configure_occurred: bool,
 }
 
-/// The digest `ConfigurationState<Configuration>` bears: a fixed digest of its
-/// own declaration, `{ desired_configuration meta_configure_occurred }`,
-/// composed with the digest the `Configuration` it wraps bears, so a change
-/// in the wrapped configuration moves the state's digest.
-impl<Configuration: ::signal::Contracted> ::signal::Contracted
-    for ConfigurationState<Configuration>
-{
-    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-        ::signal::ContractDigest(4275031977285621107i64),
-        &[Configuration::CONTRACT_DIGEST],
-    );
+/// The digest `ConfigurationState<Configuration>` bears, by hand: the digest
+/// of its written source, its declaration as Ethos prints one, the one type
+/// of a Library, as a generated declaration is digested; never a bare
+/// number (notion applied-type-digest 0.2.0, A digest borne by hand). Its
+/// argument is not taken in, and the hand keeps the source true to the type.
+impl<Configuration> ::signal::Contracted for ConfigurationState<Configuration> {
+    const CONTRACT_DIGEST: ::signal::ContractDigest = ::signal::Handshake::of_source(
+        "Library\n[]\n[ ConfigurationState<Configuration>.{ Configuration Boolean } ]\n",
+    )
+    .contract_digest;
 }
 
 /// A refused standard configuration lifecycle transition.
