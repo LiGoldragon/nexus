@@ -1,10 +1,9 @@
-//! The asynchronous half of the exchange layer, on which a Nexus serves its
-//! public socket.
+//! Asynchronous framing shared by the two ends of a Signal exchange.
 
 use std::future::Future;
 use std::time::Duration;
 
-use nexus_exchange::ExchangeError;
+use crate::ExchangeError;
 use signal::{Capacious, FRAME_PREFIX_BYTES, FrameBody, FrameCapacity, FrameError, Signalizable};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 

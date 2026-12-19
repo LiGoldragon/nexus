@@ -6,15 +6,19 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nexus_exchange::{AdmissionAccess, ExchangeError, UnixAdmission, ValueRestoring};
+use nexus_exchange::{
+    AdmissionAccess, AsyncFrameReading, AsyncValueWriting, ExchangeError, UnixAdmission,
+};
 use signal::{
-    Conclusion, Delivery, Dispatch, ExchangeFault, FrameBody, FrameCapacity, FrameError, Greeting,
-    HandshakeReceipt, Restorable, Signal, Signalizable,
+    Conclusion, Delivery, Dispatch, ExchangeFault, FrameCapacity, Greeting, Restorable, Signal,
+    Signalizable,
 };
 
-use crate::asynchronous::{AsyncFrameReading, AsyncValueWriting};
+use crate::async_connection::{
+    AsyncServingConnection, dispatched, fault_after_query, query_from_dispatch,
+};
 use crate::closing::{Closable, SubscriptionClosing};
-use crate::generated::{Closing, Continuation};
+use crate::generated::Closing;
 
 pub(crate) struct ExchangeConnection<Query, Response> {
     writing: tokio::sync::Mutex<tokio::net::unix::OwnedWriteHalf>,
@@ -50,17 +54,25 @@ where
                 return;
             }
         };
-        let (mut reading, writing) = stream.into_split();
+        let deadline = admission.deadline();
+        let Ok(greeted) = AsyncServingConnection::<Query, Response, _>::greeted(
+            stream,
+            deadline,
+            FrameCapacity::default(),
+        )
+        .await
+        else {
+            return;
+        };
+        let (mut reading, writing) = greeted.into_socket().into_split();
         let connection = Arc::new(Self {
             writing: tokio::sync::Mutex::new(writing),
             closing: Arc::new(SubscriptionClosing::default()),
             ended: tokio::sync::watch::Sender::new(false),
-            deadline: admission.deadline(),
+            deadline,
             contract: PhantomData,
         });
-        if let Continuation::Going = connection.greeted(&mut reading).await {
-            connection.exchange(&mut reading, answering).await;
-        }
+        connection.exchange(&mut reading, answering).await;
         connection.end().await;
     }
 
@@ -70,27 +82,6 @@ where
 
     pub(crate) fn ended(&self) -> tokio::sync::watch::Receiver<bool> {
         self.ended.subscribe()
-    }
-
-    /// Reads the greeting, the connection's first frame, within the frame
-    /// deadline, and settles the contract or refuses it.
-    async fn greeted(&self, reading: &mut tokio::net::unix::OwnedReadHalf) -> Continuation {
-        let read = reading
-            .read_frame_within_async(self.deadline, FrameCapacity::default())
-            .await;
-        match Self::dispatched(read) {
-            Ok(Some(Dispatch::Greet(greeting))) => {
-                let receipt = <Query as Greeting>::receipt(&greeting);
-                let settled = matches!(receipt, HandshakeReceipt::Greeted(_));
-                match self.deliver(Delivery::Greeted(receipt)).await {
-                    Ok(()) if settled => Continuation::Going,
-                    _ => Continuation::Ended,
-                }
-            }
-            Ok(Some(Dispatch::Query(_))) => self.faulted(ExchangeFault::GreetingExpected).await,
-            Ok(None) => Continuation::Ended,
-            Err(fault) => self.faulted(fault).await,
-        }
     }
 
     /// Reads the connection's one query, answers it on a task of
@@ -103,12 +94,8 @@ where
         let read = reading
             .read_frame_after_idle_async(self.deadline, FrameCapacity::default())
             .await;
-        let query = match Self::dispatched(read) {
-            Ok(Some(Dispatch::Query(query))) => query,
-            Ok(Some(Dispatch::Greet(_))) => {
-                self.faulted(ExchangeFault::GreetingRepeated).await;
-                return;
-            }
+        let query = match query_from_dispatch(dispatched(read)) {
+            Ok(Some(query)) => query,
             Ok(None) => return,
             Err(fault) => {
                 self.faulted(fault).await;
@@ -139,27 +126,8 @@ where
             read = reading
                 .read_frame_after_idle_async(self.deadline, FrameCapacity::default()) => read,
         };
-        let fault = match Self::dispatched(read) {
-            Ok(None) => return,
-            Ok(Some(Dispatch::Greet(_))) => ExchangeFault::GreetingRepeated,
-            Ok(Some(Dispatch::Query(_))) => ExchangeFault::QueryRepeated,
-            Err(fault) => fault,
-        };
-        self.faulted(fault).await;
-    }
-
-    /// The dispatch a frame read carries: `None` when the peer closed the
-    /// connection, and `UnreadableQuery` when the frame does not restore.
-    fn dispatched(
-        read: Result<Option<FrameBody>, FrameError>,
-    ) -> Result<Option<Dispatch<Query>>, ExchangeFault> {
-        match read {
-            Ok(Some(body)) => body
-                .restored::<Dispatch<Query>>()
-                .map(Some)
-                .map_err(|_| ExchangeFault::UnreadableQuery),
-            Ok(None) | Err(FrameError::Io(_)) => Ok(None),
-            Err(FrameError::BodyTooLarge { .. }) => Err(ExchangeFault::UnreadableQuery),
+        if let Some(fault) = fault_after_query(dispatched::<Query>(read)) {
+            self.faulted(fault).await;
         }
     }
 
@@ -203,12 +171,11 @@ where
     }
 
     /// Ends the exchange with a fault it names.
-    async fn faulted(&self, fault: ExchangeFault) -> Continuation {
+    async fn faulted(&self, fault: ExchangeFault) {
         let _ = self
             .deliver(Delivery::End(Conclusion::Faulted(fault)))
             .await;
         self.end().await;
-        Continuation::Ended
     }
 
     pub(crate) async fn deliver(&self, delivery: Delivery<Response>) -> Result<(), ExchangeError> {

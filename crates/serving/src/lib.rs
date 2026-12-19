@@ -42,7 +42,7 @@
 
 #![forbid(unsafe_code)]
 
-mod asynchronous;
+mod async_connection;
 mod bootstrap;
 mod closing;
 mod emission;
@@ -57,7 +57,7 @@ mod public;
 mod reach;
 mod startup;
 
-pub use asynchronous::{AsyncFrameReading, AsyncValueWriting};
+pub use async_connection::AsyncServingConnection;
 pub use bootstrap::{BootstrapSending, Bootstrapped, TranslatorBootstrapValue};
 pub use closing::{Closable, SubscriptionClosing};
 pub use emission::{EmissionLane, Emitting};
@@ -69,7 +69,7 @@ pub use listener::{OwnedListener, SocketBinding};
 pub use listeners::{AcceptedMeta, AcceptedPublic, Listeners, Listening, PeerAdmitting};
 pub use meta::{MetaAnswering, MetaConnection, MetaServing};
 pub use nexus::{MetaQuery, MetaResponse, Rejection, Unobserved};
-pub use nexus_exchange::SocketPaths;
+pub use nexus_exchange::{AsyncFrameReading, AsyncValueWriting, SocketPaths};
 pub use public::{ConnectionServing, PublicConnection, PublicServing, Reply};
 pub use reach::{RUNTIME_DIRECTORY_MODE, RuntimeDirectory};
 pub use startup::{ListeningNexus, MatrixReadRefusal, MatrixStartup};

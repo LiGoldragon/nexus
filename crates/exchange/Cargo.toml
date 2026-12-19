@@ -1,6 +1,6 @@
 [package]
 name = "nexus-exchange"
-version = "0.13.1"
+version = "0.13.2"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -10,6 +10,7 @@ publish = false
 
 [features]
 default = []
+asynchronous = ["dep:tokio"]
 datom = ["dep:datom-codec", "dep:protos", "signal/datom", "shared-translator/datom"]
 
 [dependencies]
@@ -18,6 +19,8 @@ protos = { git = "https://github.com/LiGoldragon/protos", rev = "e1d7e966f5c2fba
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
 signal = { git = "https://github.com/LiGoldragon/signal", rev = "c495fc62b42450b0718ae24d8989c92a71c103f5", default-features = false }
 shared-translator = { package = "translator", git = "https://github.com/LiGoldragon/translator", rev = "cf8c7aa400745e858e8abad2c2ff5f9b3ce72e31", default-features = false, features = ["unix"] }
+
+tokio = { version = "1.53.1", default-features = false, features = ["io-util", "time"], optional = true }
 
 [dev-dependencies]
 libc = "0.2"

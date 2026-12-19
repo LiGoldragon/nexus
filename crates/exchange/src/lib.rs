@@ -6,8 +6,8 @@
 //! their paths in a place, the Memory file and the Matrix file its name gives in its
 //! place's state directory, the public socket of a peer Nexus in the same
 //! place, the bootstrap admission its pair launcher hands
-//! both processes, the blocking frame helpers of the exchange layer and the
-//! lane framing.
+//! both processes, the frame helpers of the exchange layer (with optional
+//! asynchronous framing) and the lane framing.
 //!
 //! The kinds declared in `ethos/exchange.ethos` are generated into
 //! `src/generated/exchange.rs` by ethos-zero; the flake's check refuses a
@@ -16,6 +16,8 @@
 #![forbid(unsafe_code)]
 
 mod admission;
+#[cfg(feature = "asynchronous")]
+mod asynchronous;
 mod exchange;
 #[rustfmt::skip]
 #[path = "generated/exchange.rs"]
@@ -26,6 +28,8 @@ mod memory;
 mod naming;
 mod paths;
 
+#[cfg(feature = "asynchronous")]
+pub use asynchronous::{AsyncFrameReading, AsyncValueWriting};
 pub use exchange::{
     EndingFrameReading, ExchangeError, IdleFrameReading, RetryingAccept, ValueRestoring,
     ValueWriting,

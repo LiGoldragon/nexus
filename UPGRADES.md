@@ -1,5 +1,18 @@
 # Upgrades
 
+## exchange 0.13.2, querying 0.12.3, serving 0.13.13 — async exchange
+
+Use `AsyncServingConnection::greeted` and `exchange` to await the query and
+stream answers without the blocking answer adapter. Enable querying's
+`asynchronous` feature for `AsyncQueryingConnection`: greet, open one query,
+and read `next_answer` through the explicit end. Either side accepts a
+borrowed stream; close it after completion, failure or cancellation. The
+listener, its credentials and admission permit stay with the caller.
+
+Async frame traits now live behind exchange's `asynchronous` feature; the
+serving crate still re-exports them. Existing blocking querying and the
+public and meta serving adapters keep their APIs and wire behavior.
+
 ## serving 0.13.12 — close the readiness handoff
 
 Close fd 0 after decoding a standard-input bootstrap. A decoded startup

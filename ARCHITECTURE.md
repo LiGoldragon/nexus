@@ -126,6 +126,13 @@ consumer is a crate of its own:
   which a translator or a test greets and opens its one exchange on, for
   every exchange is one connection, dialed by the side that begins it;
   `ExchangeFollowing` reads that exchange's answers until its end.
+  The optional `asynchronous` feature enables `AsyncQueryingConnection`,
+  which opens one exchange and reads its answers through an explicit end.
+  `AsyncServingConnection` greets and serves one exchange on the same
+  async framing from `nexus-exchange`, without a blocking answering task.
+  Both use the Signal greeting and may borrow a stream, leaving accept-time
+  authority and admission permits with its owner. The public and meta
+  serving adapters use the same greeting before splitting the socket.
 - `nexus-serving` is the daemon side. `MatrixStartup::bind_listeners` makes the
   runtime directory its user's alone and binds both the meta and public
   sockets at startup, without waiting for a Configure; neither refuses a

@@ -306,19 +306,20 @@ dependencies = [
 
 [[package]]
 name = "nexus-exchange"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "datom-codec",
  "libc",
  "protos",
  "rkyv",
  "signal",
+ "tokio",
  "translator",
 ]
 
 [[package]]
 name = "nexus-querying"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "nexus-exchange",
  "rkyv",
@@ -327,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-serving"
-version = "0.13.12"
+version = "0.13.13"
 dependencies = [
  "datom-codec",
  "futures-channel",
