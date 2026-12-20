@@ -12,7 +12,7 @@ use signal::{
 };
 
 use crate::async_connection::{
-    AsyncServingConnection, dispatched, fault_after_query, query_from_dispatch,
+    AsyncServingConnection, fault_after_query, legacy_dispatched, query_from_dispatch,
 };
 use crate::closing::{Closable, SubscriptionClosing};
 use crate::generated::{Closing, TransportBounded};
@@ -103,9 +103,8 @@ pub trait ConnectionServing {
     type Nexus: PublicServing;
 
     /// Serves an accepted connection until its exchange ends, the peer closes
-    /// it or breaks the protocol. The greeting must arrive within the
-    /// transport timeout; after it the connection may be quiet before its
-    /// query for as long as the peer likes.
+    /// it or breaks the protocol. The transport timeout bounds each
+    /// frame once begun, including the greeting.
     fn serve(
         stream: UnixStream,
         authority: <Self::Nexus as PublicServing>::Authority,
@@ -192,7 +191,7 @@ where
                 configuration.frame_capacity(),
             )
             .await;
-        let query = match query_from_dispatch(dispatched::<Nexus::Query>(read)) {
+        let query = match query_from_dispatch(legacy_dispatched::<Nexus::Query>(read)) {
             Ok(Some(query)) => query,
             Ok(None) => return,
             Err(fault) => {
@@ -233,7 +232,7 @@ where
                 configuration.frame_capacity(),
             ) => read,
         };
-        if let Some(fault) = fault_after_query(dispatched::<Nexus::Query>(read)) {
+        if let Some(fault) = fault_after_query(legacy_dispatched::<Nexus::Query>(read)) {
             self.faulted(fault, configuration).await;
         }
     }

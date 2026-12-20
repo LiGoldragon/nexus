@@ -1,6 +1,6 @@
 [package]
 name = "nexus-serving"
-version = "0.9.1"
+version = "0.9.2"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -20,7 +20,7 @@ futures-channel = { version = "0.3.34", default-features = false, features = ["s
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "async-await-macro", "channel", "io", "sink"] }
 mio = { version = "1.2", features = ["log"] }
 nexus = { path = "../nexus", version = "0.14.0" }
-nexus-exchange = { path = "../exchange", version = "0.8.1", features = ["asynchronous"] }
+nexus-exchange = { path = "../exchange", version = "0.8.2", features = ["asynchronous"] }
 protos = { git = "https://github.com/LiGoldragon/protos", rev = "e1d7e966f5c2fbaa62c6fa543f1717f461eaa2a3", optional = true }
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
 shared-translator = { package = "translator", git = "https://github.com/LiGoldragon/translator", rev = "6b01be2eb78e46729713402af86c01f79ad037b5", default-features = false, features = ["unix"] }
@@ -28,8 +28,8 @@ signal = { git = "https://github.com/LiGoldragon/signal", rev = "5864ab82392be20
 tokio = { version = "1.53.1", default-features = false, features = ["rt", "net", "io-util", "time", "sync", "macros", "signal", "tracing"] }
 
 [dev-dependencies]
-nexus-querying = { path = "../querying", version = "0.8.1", features = ["asynchronous"] }
-tokio = { version = "1.53.1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
+nexus-querying = { path = "../querying", version = "0.8.2", features = ["asynchronous"] }
+tokio = { version = "1.53.1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "test-util"] }
 
 [lints.rust]
 unsafe_code = "forbid"

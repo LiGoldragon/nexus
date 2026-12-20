@@ -41,11 +41,11 @@ mod meta;
 mod paired;
 mod public;
 
-pub use async_connection::AsyncServingConnection;
+pub use async_connection::{AsyncExchangeEnd, AsyncServingConnection};
 pub use bootstrap::BootstrapReading;
 pub use closing::{Closable, SubscriptionClosing};
 pub use emission::{EmissionLane, Emitting};
-pub use generated::{Closing, Continuation, InstanceId, NexusBootstrap, TransportBounded};
+pub use generated::{Closing, InstanceId, NexusBootstrap, TransportBounded};
 pub use listener::{OwnedListener, SocketBinding};
 pub use listeners::{AcceptedPublic, Listeners, Listening, PeerAdmitting};
 pub use meta::{MetaAnswering, MetaConnection, MetaServing};

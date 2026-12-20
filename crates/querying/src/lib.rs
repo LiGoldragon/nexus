@@ -48,21 +48,26 @@ pub enum Patience {
     Until(Instant),
 }
 
+impl Patience {
+    pub(crate) fn time_left(&self) -> Option<Duration> {
+        match self {
+            Self::Progress(bound) => Some(*bound),
+            Self::Until(deadline) => deadline
+                .checked_duration_since(Instant::now())
+                .filter(|remaining| !remaining.is_zero()),
+        }
+    }
+}
+
 /// The time a patience leaves for the next frame.
 impl Remaining for Patience {
     fn remaining(&self) -> Result<Duration, ExchangeError> {
-        match self {
-            Self::Progress(bound) => Ok(*bound),
-            Self::Until(deadline) => deadline
-                .checked_duration_since(Instant::now())
-                .filter(|remaining| !remaining.is_zero())
-                .ok_or_else(|| {
-                    ExchangeError::Frame(FrameError::Io(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "exchange deadline elapsed",
-                    )))
-                }),
-        }
+        self.time_left().ok_or_else(|| {
+            ExchangeError::Frame(FrameError::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "exchange deadline elapsed",
+            )))
+        })
     }
 }
 

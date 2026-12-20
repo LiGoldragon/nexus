@@ -1,5 +1,17 @@
 # Upgrades
 
+## exchange 0.8.2, querying 0.8.2, serving 0.9.2 — tell how an async exchange ends
+
+`AsyncServingConnection::exchange` reports `AsyncExchangeEnd::Completed`
+after writing the completed end, or `PeerDeparted` on EOF between frames.
+A missed deadline is `ExchangeError::DeadlineElapsed`; a stream I/O failure
+retains its frame I/O error. After canceling or failing an async answer read,
+a further read reports `AnswerReadUnavailable`, not a peer departure.
+Discard that stream. A silent connection can wait before its greeting as
+before any other frame: the progress deadline starts at the first byte.
+The legacy answer loop and wire format are unchanged. The unused
+`Continuation` type is removed.
+
 ## nexus-exchange and nexus-querying 0.8.1, nexus-serving 0.9.1 — async connections on Signal 13
 
 `AsyncServingConnection::greeted` accepts an async stream, including a

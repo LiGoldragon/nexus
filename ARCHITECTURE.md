@@ -99,9 +99,11 @@ implementations, not on the Ethos traits.
 On an async stream, `AsyncServingConnection::greeted` settles the Signal
 contract before handing any query to the handler. The connection can borrow
 its caller's stream and does not take over acceptance or peer authority.
-`exchange` awaits the handler and sends the stream of responses; normal
-exhaustion sends `Delivery::End`, while a departed peer drops the handler
-or stream. No blocking-pool bridge runs that handler.
+No time runs before a frame's first byte, including the greeting's. The
+async handler runs without a blocking-pool bridge. Exhausting the answer
+stream sends `Delivery::End` and reports completion; peer EOF drops the
+handler or stream and is not completion. Deadlines and I/O errors are
+each reported as such.
 `AsyncQueryingConnection` performs the same exchange from the caller's end.
 The async byte framing is shared by the two ends in `nexus-exchange`.
 
@@ -127,8 +129,9 @@ consumer is a crate of its own:
   under the translator's authority, and every other caller under the
   authority the Nexus's `PeerAdmitting` gives it. `PublicConnection` serves each accepted public
   connection on the runtime, and `MetaConnection` each meta connection, the
-  same serving within the bootstrap admission's bounds: the greeting within
-  the transport timeout, then the connection's one query, its exchange on a
+  same serving within the bootstrap admission's bounds: each frame once begun
+  is subject to the transport timeout, including the greeting; then the
+  connection's one query, its exchange on a
   task of its own, its attempt on the blocking pool, answered once or with
   each frame of a `signal::Stream` as one `Delivery::Answer`; every
   exchange, a one-answer exchange after its answer and a subscription after

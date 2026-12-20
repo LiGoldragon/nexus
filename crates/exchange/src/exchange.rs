@@ -25,6 +25,12 @@ use crate::generated::Unasked;
 #[derive(Debug)]
 pub enum ExchangeError {
     Frame(FrameError),
+    /// The operation used up its allotted time, rather than observing EOF
+    /// or receiving an I/O error from the stream.
+    DeadlineElapsed,
+    /// An earlier async answer read was canceled or failed. It cannot be
+    /// resumed, and the state of the peer is not known from this error.
+    AnswerReadUnavailable,
     Archive(String),
     /// The Nexus refused the greeting: the two sides were built from
     /// different contract sources.

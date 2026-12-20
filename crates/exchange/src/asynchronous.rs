@@ -5,7 +5,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use crate::ExchangeError;
-use signal::{Capacious, FRAME_PREFIX_BYTES, FrameBody, FrameCapacity, FrameError, Signalizable};
+use signal::{Capacious, FRAME_PREFIX_BYTES, FrameBody, FrameCapacity, Signalizable};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// An asynchronous connection read one whole Signal frame at a time.
@@ -18,7 +18,7 @@ pub trait AsyncFrameReading {
         &mut self,
         progress: Duration,
         capacity: FrameCapacity,
-    ) -> impl Future<Output = Result<Option<FrameBody>, FrameError>> + Send;
+    ) -> impl Future<Output = Result<Option<FrameBody>, ExchangeError>> + Send;
 
     /// Reads one frame, the whole of it within `deadline`. `None` is the peer
     /// closing before the frame began.
@@ -26,7 +26,7 @@ pub trait AsyncFrameReading {
         &mut self,
         deadline: Duration,
         capacity: FrameCapacity,
-    ) -> impl Future<Output = Result<Option<FrameBody>, FrameError>> + Send;
+    ) -> impl Future<Output = Result<Option<FrameBody>, ExchangeError>> + Send;
 }
 
 impl<R: AsyncRead + Unpin + Send> AsyncFrameReading for R {
@@ -34,14 +34,14 @@ impl<R: AsyncRead + Unpin + Send> AsyncFrameReading for R {
         &mut self,
         progress: Duration,
         capacity: FrameCapacity,
-    ) -> Result<Option<FrameBody>, FrameError> {
+    ) -> Result<Option<FrameBody>, ExchangeError> {
         let mut first = 0_u8;
         if self.read(std::slice::from_mut(&mut first)).await? == 0 {
             return Ok(None);
         }
         tokio::time::timeout(progress, rest_of_frame(first, self, capacity))
             .await
-            .map_err(|_| elapsed("frame progress deadline elapsed"))?
+            .map_err(|_| ExchangeError::DeadlineElapsed)?
             .map(Some)
     }
 
@@ -49,7 +49,7 @@ impl<R: AsyncRead + Unpin + Send> AsyncFrameReading for R {
         &mut self,
         deadline: Duration,
         capacity: FrameCapacity,
-    ) -> Result<Option<FrameBody>, FrameError> {
+    ) -> Result<Option<FrameBody>, ExchangeError> {
         tokio::time::timeout(deadline, async {
             let mut first = 0_u8;
             if self.read(std::slice::from_mut(&mut first)).await? == 0 {
@@ -58,7 +58,7 @@ impl<R: AsyncRead + Unpin + Send> AsyncFrameReading for R {
             rest_of_frame(first, self, capacity).await.map(Some)
         })
         .await
-        .map_err(|_| elapsed("frame deadline elapsed"))?
+        .map_err(|_| ExchangeError::DeadlineElapsed)?
     }
 }
 
@@ -66,7 +66,7 @@ async fn rest_of_frame<R: AsyncRead + Unpin>(
     first: u8,
     input: &mut R,
     capacity: FrameCapacity,
-) -> Result<FrameBody, FrameError> {
+) -> Result<FrameBody, ExchangeError> {
     let mut prefix = [0_u8; FRAME_PREFIX_BYTES];
     prefix[0] = first;
     input.read_exact(&mut prefix[1..]).await?;
@@ -106,12 +106,8 @@ impl<W: AsyncWrite + Unpin + Send> AsyncValueWriting for W {
                 self.flush().await
             })
             .await
-            .map_err(|_| elapsed("frame write deadline elapsed"))??;
+            .map_err(|_| ExchangeError::DeadlineElapsed)??;
             Ok(())
         }
     }
-}
-
-fn elapsed(what: &'static str) -> FrameError {
-    FrameError::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, what))
 }

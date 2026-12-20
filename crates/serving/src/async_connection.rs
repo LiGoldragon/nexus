@@ -15,6 +15,15 @@ use signal::{
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
+/// How an async serving exchange ended without a protocol or transport error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AsyncExchangeEnd {
+    /// The handler's stream ended and End(Completed) was written.
+    Completed,
+    /// The peer closed its writes before the exchange completed.
+    PeerDeparted,
+}
+
 /// An async connection whose peer greeted it with its query contract.
 /// Pass a borrowed stream to keep its accept-time owner and permit alive;
 /// after an exchange, refusal or cancellation, drop the stream.
@@ -35,26 +44,28 @@ where
 {
     /// Reads and answers the greeting. A mismatch gets the typed refusal
     /// and never yields a connection from which a query can be delivered.
+    /// The peer may stay silent before its first byte; only a begun greeting
+    /// frame is subject to its progress deadline.
     pub async fn greeted(
         mut socket: Socket,
         deadline: Duration,
         capacity: FrameCapacity,
     ) -> Result<Self, ExchangeError> {
-        let incoming = dispatched(socket.read_frame_within_async(deadline, capacity).await);
+        let incoming = dispatched(socket.read_frame_after_idle_async(deadline, capacity).await);
         let greeting = match incoming {
             Ok(Some(Dispatch::Greet(greeting))) => greeting,
             Ok(Some(Dispatch::Query(_))) => {
-                return Err(faulted::<Response>(
+                return Err(reported::<Response>(
                     &mut socket,
-                    ExchangeFault::GreetingExpected,
+                    ExchangeFault::GreetingExpected.into(),
                     deadline,
                     capacity,
                 )
                 .await);
             }
             Ok(None) => return Err(ExchangeError::Unexpected(Unasked::ClosedBeforeGreeting)),
-            Err(fault) => {
-                return Err(faulted::<Response>(&mut socket, fault, deadline, capacity).await);
+            Err(error) => {
+                return Err(reported::<Response>(&mut socket, error, deadline, capacity).await);
             }
         };
         let receipt = Query::receipt(&greeting);
@@ -82,7 +93,7 @@ where
     pub async fn exchange<Answering, Answers>(
         mut self,
         answering: impl FnOnce(Query) -> Answering,
-    ) -> Result<(), ExchangeError>
+    ) -> Result<AsyncExchangeEnd, ExchangeError>
     where
         Answering: Future<Output = Answers>,
         Answers: Stream<Item = Response>,
@@ -93,11 +104,15 @@ where
             .socket
             .read_frame_after_idle_async(deadline, capacity)
             .await;
-        let query = match query_from_dispatch(dispatched(incoming)) {
+        let query = match dispatched(incoming)
+            .and_then(|dispatch| query_from_dispatch(Ok(dispatch)).map_err(ExchangeError::from))
+        {
             Ok(Some(query)) => query,
-            Ok(None) => return Ok(()),
-            Err(fault) => {
-                return Err(faulted::<Response>(&mut self.socket, fault, deadline, capacity).await);
+            Ok(None) => return Ok(AsyncExchangeEnd::PeerDeparted),
+            Err(error) => {
+                return Err(
+                    reported::<Response>(&mut self.socket, error, deadline, capacity).await,
+                );
             }
         };
 
@@ -116,13 +131,14 @@ where
                 next = answers.next() => next,
             };
             let Some(answer) = next else {
-                return writing
+                writing
                     .write_value_async(
                         &Delivery::<Response>::End(Conclusion::Completed),
                         deadline,
                         capacity,
                     )
-                    .await;
+                    .await?;
+                return Ok(AsyncExchangeEnd::Completed);
             };
             // Finish a frame once its write begins. The peer read is kept
             // in place across writes, not canceled and restarted mid-frame.
@@ -133,14 +149,18 @@ where
     }
 
     async fn peer_finished(
-        read: Result<Option<FrameBody>, FrameError>,
+        read: Result<Option<FrameBody>, ExchangeError>,
         writing: &mut impl AsyncValueWriting,
         deadline: Duration,
         capacity: FrameCapacity,
-    ) -> Result<(), ExchangeError> {
-        match fault_after_query(dispatched::<Query>(read)) {
-            Some(fault) => Err(faulted::<Response>(writing, fault, deadline, capacity).await),
-            None => Ok(()),
+    ) -> Result<AsyncExchangeEnd, ExchangeError> {
+        let fault = match dispatched::<Query>(read) {
+            Ok(dispatch) => fault_after_query(Ok(dispatch)).map(ExchangeError::from),
+            Err(error) => Some(error),
+        };
+        match fault {
+            Some(error) => Err(reported::<Response>(writing, error, deadline, capacity).await),
+            None => Ok(AsyncExchangeEnd::PeerDeparted),
         }
     }
 
@@ -150,15 +170,20 @@ where
     }
 }
 
-async fn faulted<Response>(
+/// Give a protocol fault to the peer. Transport failures already name how
+/// the stream failed; they are reported to the caller, not written to it.
+async fn reported<Response>(
     socket: &mut impl AsyncValueWriting,
-    fault: ExchangeFault,
+    error: ExchangeError,
     deadline: Duration,
     capacity: FrameCapacity,
 ) -> ExchangeError
 where
     Delivery<Response>: Signalizable,
 {
+    let ExchangeError::Fault(fault) = error else {
+        return error;
+    };
     let written = socket
         .write_value_async(
             &Delivery::<Response>::End(Conclusion::Faulted(fault.clone())),
@@ -172,9 +197,9 @@ where
     }
 }
 
-pub(crate) fn dispatched<Query>(
-    read: Result<Option<FrameBody>, FrameError>,
-) -> Result<Option<Dispatch<Query>>, ExchangeFault>
+fn dispatched<Query>(
+    read: Result<Option<FrameBody>, ExchangeError>,
+) -> Result<Option<Dispatch<Query>>, ExchangeError>
 where
     Dispatch<Query>: rkyv::Archive,
     Signal<Dispatch<Query>>: Restorable<Dispatch<Query>>,
@@ -183,9 +208,28 @@ where
         Ok(Some(body)) => body
             .restored()
             .map(Some)
-            .map_err(|_| ExchangeFault::UnreadableQuery),
-        Ok(None) | Err(FrameError::Io(_)) => Ok(None),
-        Err(FrameError::BodyTooLarge { .. }) => Err(ExchangeFault::UnreadableQuery),
+            .map_err(|_| ExchangeFault::UnreadableQuery.into()),
+        Err(ExchangeError::Frame(FrameError::BodyTooLarge { .. })) => {
+            Err(ExchangeFault::UnreadableQuery.into())
+        }
+        Ok(None) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The pre-existing serving loops only distinguish a wire fault from the
+/// connection ending. The async seam keeps transport outcomes distinct.
+pub(crate) fn legacy_dispatched<Query>(
+    read: Result<Option<FrameBody>, ExchangeError>,
+) -> Result<Option<Dispatch<Query>>, ExchangeFault>
+where
+    Dispatch<Query>: rkyv::Archive,
+    Signal<Dispatch<Query>>: Restorable<Dispatch<Query>>,
+{
+    match dispatched(read) {
+        Ok(dispatch) => Ok(dispatch),
+        Err(ExchangeError::Fault(fault)) => Err(fault),
+        Err(_) => Ok(None),
     }
 }
 
