@@ -169,8 +169,10 @@ consumer is a crate of its own:
   The Nexus's initial Matrix is
   compiled before startup, outside the daemon. `Bootstrapped::read_matrix`
   uses the component name and the bootstrap place to restore it once
-  through `MatrixKeeper`: check the digest, restore the value, and require
-  nothing after it. If a present archive is refused, the child reports why
+  through `MatrixKeeper`: discard the `.next` sibling before reading the
+  final file, then check the digest, restore the value, and require nothing
+  after it. The sibling is never read or promoted. Ordinary reads do not
+  remove it. If a present archive is refused, the child reports why
   and ends, leaving the file as it was, without binding or replying. Startup
   policy for an absent archive is open; currently the reader returns
   `NotFound`. The reply duty reports if dropped without an attempt.

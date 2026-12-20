@@ -1,5 +1,14 @@
 # Upgrades
 
+## serving 0.13.16, exchange 0.13.4, querying 0.12.4, nexus 0.19.5 — discard the staged Matrix on startup
+
+`Bootstrapped::read_matrix` uses Signal 18.1.7 through `MatrixKeeper` to
+remove an abandoned `.next` and restore only the final Matrix. A cleanup
+error is reported without suppressing the final read. With only a staged
+file, startup removes it, returns `NotFound`, and neither binds nor
+replies. Ordinary reads leave a staged write alone. Wire and Matrix
+formats are unchanged.
+
 ## serving 0.13.15, exchange 0.13.3 — clarify startup and check the Matrix boundary
 
 Clarify daemon startup's typed listener handoff and the meta socket's

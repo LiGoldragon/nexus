@@ -47,9 +47,9 @@ pub struct ListeningNexus<Component, Matrix> {
 }
 
 impl Bootstrapped<Bootstrap> {
-    /// Reads the component's Matrix once from the bootstrap's state directory.
-    /// A refusal is returned for the child to report before it ends,
-    /// without binding or replying.
+    /// Discards the staged Matrix and reads only the final Matrix from the
+    /// bootstrap's state directory. A read refusal is returned for the child
+    /// to report before it ends, without binding or replying.
     pub fn read_matrix<Component: Named, Matrix>(
         self,
     ) -> Result<MatrixStartup<Component, Matrix>, MatrixReadRefusal>
@@ -58,10 +58,12 @@ impl Bootstrapped<Bootstrap> {
         Signal<Matrix>: Restorable<Matrix>,
     {
         let keeper = MatrixKeeper::from(self.value().place.matrix_path(Component::name()));
-        let matrix = keeper.read().map_err(|refusal| MatrixReadRefusal {
-            path: keeper.path().to_owned(),
-            refusal,
-        })?;
+        let matrix = keeper
+            .read_at_startup()
+            .map_err(|refusal| MatrixReadRefusal {
+                path: keeper.path().to_owned(),
+                refusal,
+            })?;
         Ok(MatrixStartup {
             startup: self,
             matrix,

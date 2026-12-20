@@ -25,7 +25,8 @@
 //! own; the call's time is inside its emission. A Nexus starts from the one
 //! [`Bootstrap`] frame its pair launcher writes: its place and its admission.
 //! The Nexus reads it with [`Bootstrapped::read`] and restores its typed
-//! Matrix with [`Bootstrapped::read_matrix`]. Daemon startup obtains
+//! Matrix with [`Bootstrapped::read_matrix`], discarding any abandoned staged
+//! Matrix without reading it. Daemon startup obtains
 //! [`Listeners`] only through [`MatrixStartup`]. The low-level
 //! [`OwnedListener`] used by the translator cannot return that value.
 //! Once both binds succeed,

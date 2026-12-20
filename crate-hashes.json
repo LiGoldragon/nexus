@@ -3,6 +3,6 @@
   "git+https://github.com/LiGoldragon/datom-codec?rev=f95dddeecaddf1a2ce9314e653c68862cc575e4d#datom-codec-derive@0.35.0": "1xky0rb0pp7nllvxskk3a0abm6s2fh5n1j1fxrxa1bqibvnjrw4y",
   "git+https://github.com/LiGoldragon/ethos-zero?rev=81f12a02b8aca8e3fb5d0a8a2fccb91e3be22307#52.0.3": "09j127q89x7cbjgych95p6g6aq6fgyvdc3ihqnxfnlhhgj2nya0q",
   "git+https://github.com/LiGoldragon/protos?rev=e1d7e966f5c2fbaa62c6fa543f1717f461eaa2a3#0.37.0": "0cdzr3dnm2d98scy3ycqqaschagxfh50gdzjn7yb6wvm4nldg2y0",
-  "git+https://github.com/LiGoldragon/signal?rev=c495fc62b42450b0718ae24d8989c92a71c103f5#18.1.3": "0a70yj6w4rrk6szrjdis4h8vhjbrhz059azs6dcxwbs672q0a5wi",
-  "git+https://github.com/LiGoldragon/translator?rev=cf8c7aa400745e858e8abad2c2ff5f9b3ce72e31#0.14.4": "005jd5wqa9j7djz9rilq12anrmp0m8zqkayjhdkcfn7fn8dnbxd2"
+  "git+https://github.com/LiGoldragon/signal?rev=a9c16c3817c8733559cf331a4fbfb00b343023e0#18.1.7": "0mdxjakypfz7771zpwdsij3m01ya1zlnyd4sxnfqpgbgj7rrgfpv",
+  "git+https://github.com/LiGoldragon/translator?rev=9893af57c439d645dd89626a96b1b6f709299d5f#0.14.6": "1brii29cw1rlfhwl69kb352wjjbqla5nbzgy9q04780m3nn33pfz"
 }

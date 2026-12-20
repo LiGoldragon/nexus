@@ -13,7 +13,7 @@ use nix::sys::resource::{Resource, getrlimit, setrlimit};
 use shared_translator::placement::{Place, PlaceName, Runtime, State};
 use signal::{
     ByteViewable, ContractDigest, Contracted, Framable, FrameCapacity, FrameReading, FrameWriting,
-    Handshake, Signal, SignalFileRefusal, Signalizable,
+    Handshake, Signal, SignalFile, SignalFileRefusal, SignalFileWriting, Signalizable,
 };
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, Write, pipe};
@@ -21,7 +21,7 @@ use std::net::Shutdown;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -68,6 +68,15 @@ fn compile_matrix(bootstrap: &Bootstrap) -> Handshake {
     let matrix = Handshake::of_source("matrix");
     keeper(bootstrap).write(&matrix).unwrap();
     matrix
+}
+
+fn stage_matrix(bootstrap: &Bootstrap, matrix: &Handshake) -> PathBuf {
+    let next = SignalFile::from(keeper(bootstrap).path().to_owned()).next_path();
+    File::create(&next)
+        .unwrap()
+        .write_signal_file(matrix)
+        .unwrap();
+    next
 }
 
 fn assert_no_reply(launcher: &mut UnixStream) {
@@ -230,15 +239,17 @@ fn a_child_is_silent_after_a_sent_reply() {
 }
 
 #[test]
-fn a_compiled_matrix_is_restored_before_both_sockets_listen_and_the_reply_is_sent() {
+fn startup_discards_the_staged_matrix_before_binding_and_replying() {
     let directory = tempfile::tempdir().unwrap();
     let bootstrap = bootstrap(directory.path());
     let matrix = compile_matrix(&bootstrap);
+    let next = stage_matrix(&bootstrap, &Handshake::of_source("newer matrix"));
     let (mut launcher, member) = UnixStream::pair().unwrap();
     launcher.send_bootstrap(&bootstrap).unwrap();
     let startup = Bootstrapped::<Bootstrap>::read(member).unwrap();
     assert_eq!(startup.value(), &bootstrap);
     let startup = startup.read_matrix::<Probe, Handshake>().unwrap();
+    assert!(!next.try_exists().unwrap());
     assert!(!Path::new(&bootstrap.place.runtime.0).try_exists().unwrap());
     launcher.set_nonblocking(true).unwrap();
     assert_eq!(
@@ -338,6 +349,19 @@ fn an_absent_matrix_passes_through_not_found() {
         matrix_refusal_before_binding(&bootstrap),
         SignalFileRefusal::Unreadable(ErrorKind::NotFound)
     ));
+    assert!(!keeper(&bootstrap).path().try_exists().unwrap());
+}
+
+#[test]
+fn a_staged_first_write_is_discarded_without_binding_or_replying() {
+    let directory = tempfile::tempdir().unwrap();
+    let bootstrap = bootstrap(directory.path());
+    let next = stage_matrix(&bootstrap, &Handshake::of_source("first matrix"));
+    assert!(matches!(
+        matrix_refusal_before_binding(&bootstrap),
+        SignalFileRefusal::Unreadable(ErrorKind::NotFound)
+    ));
+    assert!(!next.try_exists().unwrap());
     assert!(!keeper(&bootstrap).path().try_exists().unwrap());
 }
 

@@ -54,6 +54,16 @@ impl MatrixKeeper {
         self.file.read()
     }
 
+    /// Discard the abandoned write, then restore the final Matrix before any
+    /// writer uses the file.
+    pub fn read_at_startup<Matrix>(&self) -> Result<Matrix, SignalFileRefusal>
+    where
+        Matrix: Contracted,
+        Signal<Matrix>: Restorable<Matrix>,
+    {
+        self.file.read_at_startup()
+    }
+
     /// The Matrix, whole, in place of the file's last.
     pub fn write<Matrix>(&self, matrix: &Matrix) -> Result<(), SignalFileRefusal>
     where

@@ -1,6 +1,6 @@
 [package]
 name = "nexus-querying"
-version = "0.12.3"
+version = "0.12.4"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -12,9 +12,9 @@ publish = false
 asynchronous = ["nexus-exchange/asynchronous"]
 
 [dependencies]
-nexus-exchange = { path = "../exchange", version = "0.13.2" }
+nexus-exchange = { path = "../exchange", version = "0.13.4" }
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
-signal = { git = "https://github.com/LiGoldragon/signal", rev = "c495fc62b42450b0718ae24d8989c92a71c103f5", default-features = false }
+signal = { git = "https://github.com/LiGoldragon/signal", rev = "a9c16c3817c8733559cf331a4fbfb00b343023e0", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"
