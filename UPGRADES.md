@@ -2,13 +2,29 @@
 
 ## Nexus 0.20.0, exchange and serving 0.14.0, querying 0.13.0
 
-The shared crates take Datom Codec 0.42.0, Ethos Zero 53.0.0 and Signal
-19.0.0. Connections use Signal’s `Greeting` at the handshake.
+The shared crates take Datom Codec 0.42.0 (`17a4924`), Ethos Zero 53.0.0
+(`892d067`), Signal 19.0.0 (`c238f37`) and the Translator 0.15.0 root
+(`d42370a`). Pin those revisions together.
+
+`PublicServing::Query`, `MetaAnswering::Query` and the query type of
+`QueryingConnection` now require Signal’s `Greeting`, not `Contracted`.
+Regenerate each Signal. A hand-written call with an
+`impl Contracted` is not yet greeting-capable: implement `Greeting`
+with `GREETING` set to the digest that call already greets with. This
+applies to the hand-written calls in the Belief, Capsule, Listener and
+Orchestrate wire crates.
 
 **Breaking in Rust and Datom:** `Unobserved.Rejected` is now
 `Unobserved.Rejection`. Archive variant order and payloads are unchanged.
-Regenerate contracts that name Nexus or Signal and move their peers
-together.
+When contracts import these libraries, their composed digests move with
+the imports. Regenerate and move both peers together.
+
+| Namespace | Before | After |
+|---|---:|---:|
+| `nexus` | 5226117158430910724 | 665717343411273050 |
+| `nexus_exchange` | -3286297581664197024 | -1836566964736603969 |
+| `nexus_querying` | 50094721665910093 | 763781128837815803 |
+| `nexus_serving` | -216043409158101539 | -3224813059368945948 |
 
 ## nexus 0.17.0, nexus-exchange and nexus-querying 0.11.0, nexus-serving 0.12.0 — on signal 16.0.0
 

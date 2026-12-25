@@ -25,7 +25,7 @@ paired translator from every other caller only to serve each under its own
 authority.
 
 `Unobserved` and `Rejection` are how an emission ends when it ends in no
-outcome: `Unsubmitted`, no translator took it whole; `Rejected`, the
+outcome: `Unsubmitted`, no translator took it whole; `Rejection`, the
 translator refused it before the call, `Unadmitted` or `Undecodable`;
 `Unanswered`, the connection ended before an outcome was read, and the call
 may have been made. A Signal imports `nexus:[ Unobserved ]` and answers it as
