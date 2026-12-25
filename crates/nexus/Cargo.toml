@@ -1,6 +1,6 @@
 [package]
 name = "nexus"
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -14,16 +14,16 @@ default = []
 datom = ["dep:datom-codec", "dep:protos"]
 
 [dependencies]
-datom-codec = { git = "https://github.com/LiGoldragon/datom-codec", rev = "17a49247e06c377cf49a6079fa5472f131947d89", optional = true }
+datom-codec = { git = "https://github.com/LiGoldragon/datom-codec", rev = "af2c61709a13ed0d6b1b708ad7ac230918fb415b", optional = true }
 futures-util = { version = "0.3.34", default-features = false }
-protos = { git = "https://github.com/LiGoldragon/protos", rev = "e1d7e966f5c2fbaa62c6fa543f1717f461eaa2a3", optional = true }
+protos = { git = "https://github.com/LiGoldragon/protos", rev = "ad0264ba8929758e43fd0be1cf2d79a893326d4a", optional = true }
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
-signal = { git = "https://github.com/LiGoldragon/signal", rev = "c238f37cb9a507b67096894a98e4ca80e387187a" }
+signal = { git = "https://github.com/LiGoldragon/signal", rev = "96e32521f36ea84992d21f12369a21605502f339" }
 thiserror = "2"
 tokio = { version = "1.53.1", default-features = false, features = ["sync"] }
 
 [build-dependencies]
-ethos-zero = { git = "https://github.com/LiGoldragon/ethos-zero", rev = "892d067224f7cc98e5708dd3ff5e94ce96c8ac3f" }
+ethos-zero = { git = "https://github.com/LiGoldragon/ethos-zero", rev = "75fa8a10689914efbead641e12c85e787e719a79" }
 
 [dev-dependencies]
 tempfile = "3"

@@ -5,7 +5,7 @@
     base.url = "github:LiGoldragon/build-base";
     # The generator that regenerates each committed Ethos generation for its check.
     ethos-zero = {
-      url = "github:LiGoldragon/ethos-zero/892d067224f7cc98e5708dd3ff5e94ce96c8ac3f";
+      url = "github:LiGoldragon/ethos-zero/75fa8a10689914efbead641e12c85e787e719a79";
       inputs.base.follows = "base";
     };
   };

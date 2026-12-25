@@ -1,5 +1,13 @@
 # Upgrades
 
+## Nexus 0.21.0, exchange and serving 0.15.0, querying 0.14.0
+
+Breaking in Rust under `datom`: repin Protos 0.38.0 (`ad0264b`),
+Datom Codec 0.43.0 (`af2c617`), Signal 20.0.0 (`96e3252`) and
+the Translator 0.16.0 root (`a14353a`) together. The generation is
+checked with Ethos Zero 54.0.0. No Nexus archive, greeting, or namespace
+digest changes in this repin.
+
 ## Nexus 0.20.0, exchange and serving 0.14.0, querying 0.13.0
 
 The shared crates take Datom Codec 0.42.0 (`17a4924`), Ethos Zero 53.0.0
