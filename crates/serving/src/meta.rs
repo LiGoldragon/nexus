@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use nexus_exchange::{Named, ValidAdmission};
 use shared_translator::Caller;
-use signal::{Contracted, Delivery, Dispatch, FrameCapacity, Restorable, Signal, Signalizable};
+use signal::{Delivery, Dispatch, FrameCapacity, Greeting, Restorable, Signal, Signalizable};
 
 use crate::closing::SubscriptionClosing;
 use crate::generated::TransportBounded;
@@ -26,7 +26,7 @@ use crate::public::{ConnectionServing, PublicConnection, PublicServing, Reply};
 pub trait MetaAnswering: Send + Sync + 'static {
     type Component: Named;
     /// The query of every meta exchange, the call its contract declares.
-    type Query: Contracted + Send + 'static;
+    type Query: Greeting + Send + 'static;
     /// The response every answer on a meta exchange carries.
     type Response: Send + 'static;
     /// The state a meta subscription opens with: the configuration, as a

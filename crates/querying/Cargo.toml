@@ -1,6 +1,6 @@
 [package]
 name = "nexus-querying"
-version = "0.11.0"
+version = "0.13.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -9,9 +9,9 @@ description = "The querying end of a connection to a Nexus socket: greet it, ope
 publish = false
 
 [dependencies]
-nexus-exchange = { path = "../exchange", version = "0.11.0" }
+nexus-exchange = { path = "../exchange", version = "0.14.0" }
 rkyv = { version = "0.8", default-features = false, features = ["std", "bytecheck", "little_endian", "pointer_width_32", "unaligned"] }
-signal = { git = "https://github.com/LiGoldragon/signal", rev = "f8483cd7f8ad45ccf4067768bc8999a6b3ecfa6f", default-features = false }
+signal = { git = "https://github.com/LiGoldragon/signal", rev = "c238f37cb9a507b67096894a98e4ca80e387187a", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"

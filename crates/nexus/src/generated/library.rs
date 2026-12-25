@@ -49,7 +49,7 @@ pub enum Rejection {
 )]
 pub enum Unobserved {
     Unsubmitted,
-    Rejected(Rejection),
+    Rejection(Rejection),
     Unanswered,
 }
 #[rustfmt::skip]
@@ -156,6 +156,6 @@ pub trait ReadsKernelIdentity {
 }
 #[rustfmt::skip]
 pub const DIGEST: ::signal::ContractDigest = ::signal::Handshake::composed(
-    ::signal::ContractDigest(8612532792461282724i64),
+    ::signal::ContractDigest(7375980605912489206i64),
     &[],
 );

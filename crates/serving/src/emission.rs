@@ -26,7 +26,7 @@ pub trait Emitting {
     /// unobserved: the request is written whole within `timeout`, the answer
     /// may be long in coming and is then read within `timeout`, each frame
     /// within `capacity`. [`Unobserved::Unsubmitted`]: no translator took the
-    /// emission whole. [`Unobserved::Rejected`]: the translator refused it
+    /// emission whole. [`Unobserved::Rejection`]: the translator refused it
     /// before the call. In both, nothing was done. [`Unobserved::Unanswered`]:
     /// the connection ended before an outcome was read, and the call may
     /// have been made.
@@ -117,7 +117,7 @@ impl EmissionAnswerReading for UnixStream {
                 .map_err(|_| Unobserved::Unanswered),
             (Lane::EmissionSignal, Kind::Failed) => Err(Signal::<Rejection>::from(body.payload)
                 .restore()
-                .map_or(Unobserved::Unanswered, Unobserved::Rejected)),
+                .map_or(Unobserved::Unanswered, Unobserved::Rejection)),
             _ => Err(Unobserved::Unanswered),
         }
     }

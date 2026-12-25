@@ -108,7 +108,7 @@ fn a_rejection_the_translator_answers_is_the_emission_rejected() {
                 "rejected",
                 Some(emission_frame(Kind::Failed, answer.bytes().to_vec()))
             ),
-            Err(Unobserved::Rejected(rejection))
+            Err(Unobserved::Rejection(rejection))
         );
     }
 }

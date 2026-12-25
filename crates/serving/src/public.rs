@@ -8,7 +8,7 @@ use nexus_exchange::lane::PeerCalling;
 use nexus_exchange::{ExchangeError, Named, ValueRestoring};
 use shared_translator::Caller;
 use signal::{
-    Conclusion, Contracted, Delivery, Dispatch, ExchangeFault, FrameBody, FrameError,
+    Conclusion, Delivery, Dispatch, ExchangeFault, FrameBody, FrameError, Greeting,
     HandshakeReceipt, Restorable, Signal, Signalizable,
 };
 
@@ -27,7 +27,7 @@ pub enum Reply<Output, State, Change> {
 pub trait PublicServing: Clone + Send + Sync + 'static {
     type Component: Named;
     /// The query of every exchange, the call its contract declares.
-    type Query: Contracted + Send + 'static;
+    type Query: Greeting + Send + 'static;
     /// The response every answer on an exchange carries.
     type Response: Send + 'static;
     /// What answering one query yields.
@@ -183,7 +183,7 @@ where
             .await;
         match Self::dispatched(read) {
             Ok(Some(Dispatch::Greet(greeting))) => {
-                let receipt = <Nexus::Query as Contracted>::receipt(&greeting);
+                let receipt = <Nexus::Query as Greeting>::receipt(&greeting);
                 let settled = matches!(receipt, HandshakeReceipt::Greeted(_));
                 match self
                     .deliver(Delivery::Greeted(receipt), configuration)
@@ -380,7 +380,10 @@ where
         configuration: &Nexus::Configuration,
     ) -> Continuation {
         let _ = self
-            .deliver(Delivery::End(Conclusion::Faulted(fault)), configuration)
+            .deliver(
+                Delivery::End(Conclusion::ExchangeFault(fault)),
+                configuration,
+            )
             .await;
         self.end().await;
         Continuation::Ended

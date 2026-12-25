@@ -1,5 +1,15 @@
 # Upgrades
 
+## Nexus 0.20.0, exchange and serving 0.14.0, querying 0.13.0
+
+The shared crates take Datom Codec 0.42.0, Ethos Zero 53.0.0 and Signal
+19.0.0. Connections use Signal’s `Greeting` at the handshake.
+
+**Breaking in Rust and Datom:** `Unobserved.Rejected` is now
+`Unobserved.Rejection`. Archive variant order and payloads are unchanged.
+Regenerate contracts that name Nexus or Signal and move their peers
+together.
+
 ## nexus 0.17.0, nexus-exchange and nexus-querying 0.11.0, nexus-serving 0.12.0 — on signal 16.0.0
 
 Every crate takes signal 16.0.0 (f8483cd), whose `DIGEST` is generated;

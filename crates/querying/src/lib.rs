@@ -24,8 +24,8 @@ use nexus_exchange::{
     ValueWriting,
 };
 use signal::{
-    Conclusion, Contracted, Delivery, Dispatch, FrameCapacity, HandshakeReceipt, Restorable,
-    Signal, Signalizable,
+    Conclusion, Delivery, Dispatch, FrameCapacity, Greeting, HandshakeReceipt, Restorable, Signal,
+    Signalizable,
 };
 
 #[path = "generated/querying.rs"]
@@ -52,7 +52,7 @@ pub struct QueryingConnection<Q, R> {
 /// `None` when it closed the connection between frames.
 impl<Q, R> Querying for QueryingConnection<Q, R>
 where
-    Q: Contracted,
+    Q: Greeting,
     Dispatch<Q>: Signalizable,
     R: rkyv::Archive,
     Delivery<R>: rkyv::Archive,
@@ -85,7 +85,7 @@ where
             ),
             Some(Delivery::Greeted(refused)) => Err(ExchangeError::GreetingRefused(refused)),
             Some(Delivery::End(conclusion)) => match conclusion {
-                Conclusion::Faulted(fault) => Err(ExchangeError::Fault(fault)),
+                Conclusion::ExchangeFault(fault) => Err(ExchangeError::Fault(fault)),
                 Conclusion::Completed => {
                     Err(ExchangeError::Unexpected(Unasked::EndedBeforeGreeting))
                 }
@@ -142,7 +142,7 @@ impl<Connection: Querying> ExchangeFollowing for Connection {
                 Some(Delivery::End(conclusion)) => {
                     return match conclusion {
                         Conclusion::Completed => Ok(()),
-                        Conclusion::Faulted(fault) => Err(ExchangeError::Fault(fault).into()),
+                        Conclusion::ExchangeFault(fault) => Err(ExchangeError::Fault(fault).into()),
                     };
                 }
                 Some(Delivery::Greeted(_)) => {
